@@ -35,6 +35,14 @@ recusa encerra a chamada com uma resposta fixa.
 - Manter a ativação condicionada aos gates próprios da release. A configuração
   local requer `ZION_AI_ENABLED`, `ZION_XAI_ESCALATION`, `ZION_XAI_APPROVAL_UNTIL`
   e `ZION_XAI_ZDR_TEAM_ID`, mais a credencial do cofre existente.
+- Delimitar a consulta ao piloto do BIFRÖST. Definir `ZION_XAI_PILOT_CHAT_ID`
+  com o identificador do grupo privado, `ZION_XAI_PILOT_USER_IDS` com os IDs
+  numéricos das contas de teste separados por vírgula e `ZION_XAI_PILOT_UNTIL`
+  com data, hora e fuso no formato ISO 8601. Configuração ausente, inválida ou
+  expirada bloqueia a consulta. Usar os identificadores apenas na configuração privada.
+- Os participantes precisam conseguir ler os Termos e a Política aplicáveis
+  antes de aceitar o aviso. Em homologação fechada, oferecer acesso às versões
+  revisadas em ambiente protegido.
 - Em janela autorizada, confirmar primeiro com a credencial do bot que
   `GET https://api.x.ai/v1/me` informa a equipe esperada, chave utilizável e
   `zdr_status=zdr`, com cabeçalho `x-zero-data-retention:true`. O bot exige
@@ -52,6 +60,11 @@ recusa encerra a chamada com uma resposta fixa.
 - Confirmar em um grupo de homologação que a conta de teste consegue aceitar e
   revogar, que outro participante recebe recusa ao apertar o botão e que o
   bot recebe `chat_member` se as permissões de administrador permitirem.
+- Como membro comum do grupo, o ZION pode receber o comando dirigido
+  `/status@Zion_oficialbot` para verificar presença, e depois
+  `/ask@Zion_oficialbot Quais são as taxas do swap?` para o ensaio. O bot do
+  Early Access segue responsável por convites e solicitações de ingresso.
+  A verificação de `chat_member` é separada e depende da permissão do Telegram.
 
 ## Retenção e retorno ao modo local
 

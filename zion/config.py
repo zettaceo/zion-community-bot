@@ -163,6 +163,9 @@ class Settings:
     xai_escalation_enabled: bool = False
     xai_approval_until: str = ""
     xai_zdr_team_id: str = ""
+    xai_pilot_chat_id: str = field(default="", repr=False)
+    xai_pilot_user_ids: tuple[str, ...] = field(default=(), repr=False)
+    xai_pilot_until: str = ""
     # RETIRED: read only to warn that it is ignored. Kimi is never composed.
     kimi_escalation_enabled: bool = False
     kimi_approval_until: str = ""
@@ -516,6 +519,9 @@ class Settings:
             xai_escalation_enabled=_bool("ZION_XAI_ESCALATION", False),
             xai_approval_until=os.getenv("ZION_XAI_APPROVAL_UNTIL", "").strip(),
             xai_zdr_team_id=os.getenv("ZION_XAI_ZDR_TEAM_ID", "").strip(),
+            xai_pilot_chat_id=os.getenv("ZION_XAI_PILOT_CHAT_ID", "").strip(),
+            xai_pilot_user_ids=_csv("ZION_XAI_PILOT_USER_IDS"),
+            xai_pilot_until=os.getenv("ZION_XAI_PILOT_UNTIL", "").strip(),
             kimi_escalation_enabled=_bool("ZION_KIMI_ESCALATION", False),
             kimi_approval_until=os.getenv("ZION_KIMI_APPROVAL_UNTIL", "").strip(),
             ai_daily_usd_cap=_float("ZION_AI_DAILY_USD_CAP", 2.0, 0.01),
