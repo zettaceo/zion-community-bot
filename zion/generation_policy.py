@@ -12,7 +12,8 @@ from .response_planner import ResponsePlan, ResponseMode
 
 
 _REVIEWED = frozenset({('mistral', 'mistral-large-2512'),
-                      ('kimi', 'kimi-k2.6'), ('kimi', 'kimi-k3')})
+                      ('kimi', 'kimi-k2.6'), ('kimi', 'kimi-k3'),
+                      ('xai', 'grok-4.3')})
 
 
 class GenerationFailure(RuntimeError):

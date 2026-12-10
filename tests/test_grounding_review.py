@@ -10,10 +10,10 @@ import unittest
 from unittest.mock import patch
 
 from tests.helpers import make_settings
-from tests.test_kimi_escalation import FakeMistral, Store
+from tests.test_xai_escalation import FakeMistral, Store
 from zion.ai_service import AIService, UNGROUNDED_FALLBACK
 from zion.db import ZionDB
-from zion.escalation import KIMI_MODEL, build_ai_composition
+from zion.escalation import XAI_MODEL, XAI_PROVIDER, build_ai_composition
 from zion.evaluation_budget import PRICES
 from zion.grounding import parse_verdict, remove_sentences
 from zion.knowledge import KnowledgeBase
@@ -46,7 +46,7 @@ class ParseTests(unittest.TestCase):
         self.assertEqual(text, 'Primeira frase certa.\n\nTerceira certa.')
 
 
-class ReviewerKimi:
+class Reviewer:
     configured = True
 
     def __init__(self, verdict: str):
@@ -55,7 +55,7 @@ class ReviewerKimi:
 
     async def complete(self, messages, *, max_tokens):
         self.calls += 1
-        return Completion(self.verdict, KIMI_MODEL, 900, 60, 5)
+        return Completion(self.verdict, XAI_MODEL, 900, 60, 5)
 
 
 class IntegrationTests(unittest.TestCase):
@@ -64,18 +64,19 @@ class IntegrationTests(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.settings = replace(make_settings(Path(temp.name)), ai_enabled=True,
                                 knowledge_dir=ROOT / 'knowledge', ai_daily_token_budget=1000000,
-                                kimi_escalation_enabled=True, ai_daily_usd_cap=2.0,
-                                kimi_approval_until=(date.today() + timedelta(days=2)).isoformat())
+                                xai_escalation_enabled=True, ai_daily_usd_cap=2.0,
+                                xai_approval_until=(date.today() + timedelta(days=2)).isoformat())
         self.db = ZionDB(self.settings.db_path)
         self.db.initialize()
         self.addCleanup(self.db.close)
 
-    def run_answer(self, generated: str, verdict: str, *, approved=True):
-        settings = self.settings if approved else replace(self.settings, kimi_escalation_enabled=False)
+    def run_answer(self, generated: str, verdict: str, *, approved=True,
+                   measured=frozenset({XAI_MODEL})):
+        settings = self.settings if approved else replace(self.settings, xai_escalation_enabled=False)
         composition = build_ai_composition(settings, self.db, Store())
-        reviewer = ReviewerKimi(verdict)
+        reviewer = Reviewer(verdict)
         if composition:
-            composition['completion_providers'] = {('kimi', KIMI_MODEL): reviewer}
+            composition['completion_providers'] = {(XAI_PROVIDER, XAI_MODEL): reviewer}
         ai = AIService(settings, self.db, KnowledgeBase(ROOT / 'knowledge'), **composition)
 
         class Client(FakeMistral):
@@ -84,9 +85,12 @@ class IntegrationTests(unittest.TestCase):
                                 output_tokens=5, latency_ms=1)
 
         ai.client = Client()
-        today = PRICES[KIMI_MODEL].verified_on
+        today = PRICES[XAI_MODEL].verified_on
+        # The review logic is model-agnostic; which models may review is a
+        # measured list (MEASURED_GROUNDING_REVIEWERS), pinned per test here.
         with patch.object(ProviderTokenBudget, 'today', return_value=today), \
-                patch.object(RuntimeCostBudget, 'today', return_value=today):
+                patch.object(RuntimeCostBudget, 'today', return_value=today), \
+                patch('zion.ai_service.MEASURED_GROUNDING_REVIEWERS', measured):
             answer = asyncio.run(ai.answer(chat_id=1, user_id=2, question='Como funciona os swaps?',
                                            agent_id='mimir'))
         return answer, reviewer
@@ -113,6 +117,13 @@ class IntegrationTests(unittest.TestCase):
                                            '["O swap demora no máximo 30 segundos em qualquer rede."], "reason": "x"}',
                                            approved=False)
         self.assertEqual(reviewer.calls, 0)
+
+    def test_an_unmeasured_escalation_model_never_reviews(self):
+        answer, reviewer = self.run_answer(ANSWER, '{"supported": false, "unsupported_sentences": '
+                                           '["O swap demora no máximo 30 segundos em qualquer rede."], "reason": "x"}',
+                                           measured=frozenset({'kimi-k3'}))
+        self.assertEqual(reviewer.calls, 0)
+        self.assertIn('fonte de cotação', answer.text)
 
     def test_reviewer_cannot_approve_what_the_guard_rejected(self):
         bad = 'A Z-SWAP garante lucro em todos os swaps e a fonte de cotação depende das redes.'

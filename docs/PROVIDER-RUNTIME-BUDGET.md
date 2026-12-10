@@ -1,8 +1,10 @@
 # Runtime provider admission
 
-The runtime retains Mistral as its only active completion provider. Registering a
-Kimi credential does not activate it. No automatic provider or model escalation
-is enabled until privacy, quality, pricing and operator acceptance gates pass.
+The runtime retains Mistral as its baseline completion provider. Registering a
+provider credential does not activate it. The only escalation model is xAI
+grok-4.3, composed only with ZION_XAI_ESCALATION=true and an unexpired owner
+approval date (`zion/escalation.py`); Kimi is retired from the runtime since
+2026-12-08 (see AI-PROVIDER-ARCHITECTURE.md).
 
 ## Durable token limits
 

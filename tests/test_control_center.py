@@ -77,9 +77,12 @@ class ControlCenterTests(unittest.TestCase):
         update = self.update(data=f"zc1:{nonce}:ai")
         asyncio.run(control_center_callback(update, self.context))
         text = update.callback_query.edits[0][0]
-        self.assertIn("Active provider: Mistral", text)
-        self.assertIn("Kimi store: MISSING", text)
-        self.assertIn("Kimi activation: BLOCKED", text)
+        self.assertIn("Moderation is local", text)
+        self.assertIn("xAI store: MISSING", text)
+        self.assertIn("Optional Grok lookup: BLOCKED", text)
+        self.assertIn("xAI model: grok-4.3", text)
+        self.assertIn("Kimi: RETIRED", text)
+        self.assertNotIn("Kimi store", text)
         self.assertIn("Tokens today UTC:", text)
         self.assertNotIn(str(self.runtime.settings.mistral_secret_path), text)
 

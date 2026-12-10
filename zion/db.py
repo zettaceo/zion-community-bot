@@ -9,6 +9,7 @@ import threading
 import time
 import uuid
 from contextlib import contextmanager
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterator
 
@@ -37,6 +38,25 @@ CREATE TABLE IF NOT EXISTS users (
     first_seen REAL NOT NULL,
     last_seen REAL NOT NULL,
     message_count INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (chat_id, user_id)
+);
+
+CREATE TABLE IF NOT EXISTS community_ai_consents (
+    consent_id TEXT PRIMARY KEY,
+    user_id INTEGER NOT NULL,
+    notice_version TEXT NOT NULL,
+    notice_sha256 TEXT NOT NULL,
+    accepted_at REAL NOT NULL,
+    revoked_at REAL
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_community_ai_active_consent
+    ON community_ai_consents (user_id) WHERE revoked_at IS NULL;
+
+CREATE TABLE IF NOT EXISTS community_profile_departures (
+    chat_id INTEGER NOT NULL,
+    user_id INTEGER NOT NULL,
+    departed_at REAL NOT NULL,
     PRIMARY KEY (chat_id, user_id)
 );
 
@@ -1176,6 +1196,87 @@ class ZionDB:
                     increment,
                 ),
             )
+
+    def accept_community_ai(self, *, consent_id: str, user_id: int,
+                            version: str, digest: str, now: float) -> None:
+        with self.transaction():
+            self._conn.execute(
+                'UPDATE community_ai_consents SET revoked_at=? '
+                'WHERE user_id=? AND revoked_at IS NULL', (now, user_id),
+            )
+            self._conn.execute(
+                'INSERT INTO community_ai_consents '
+                '(consent_id, user_id, notice_version, notice_sha256, accepted_at) '
+                'VALUES (?, ?, ?, ?, ?)', (consent_id, user_id, version, digest, now),
+            )
+
+    def active_community_ai_consent(self, *, user_id: int, version: str,
+                                     digest: str) -> str | None:
+        with self._lock:
+            row = self._conn.execute(
+                'SELECT consent_id FROM community_ai_consents WHERE user_id=? '
+                'AND notice_version=? AND notice_sha256=? AND revoked_at IS NULL',
+                (user_id, version, digest),
+            ).fetchone()
+        return str(row['consent_id']) if row else None
+
+    def retire_community_ai_notices(self, *, version: str, digest: str, now: float) -> int:
+        with self._lock:
+            return self._conn.execute(
+                'UPDATE community_ai_consents SET revoked_at=? WHERE revoked_at IS NULL '
+                'AND (notice_version<>? OR notice_sha256<>?)', (now, version, digest),
+            ).rowcount
+
+    def revoke_community_ai(self, user_id: int, now: float) -> None:
+        with self.transaction():
+            self._conn.execute(
+                'UPDATE community_ai_consents SET revoked_at=? '
+                'WHERE user_id=? AND revoked_at IS NULL', (now, user_id),
+            )
+            self._conn.execute('DELETE FROM users WHERE user_id=?', (user_id,))
+            self._conn.execute('DELETE FROM dm_memory WHERE user_id=?', (user_id,))
+            self._conn.execute('DELETE FROM community_profile_departures WHERE user_id=?', (user_id,))
+
+    def mark_community_departure(self, chat_id: int, user_id: int,
+                                 departed_at: float | None) -> None:
+        with self._lock:
+            if departed_at is None:
+                self._conn.execute(
+                    'DELETE FROM community_profile_departures WHERE chat_id=? AND user_id=?',
+                    (chat_id, user_id),
+                )
+            else:
+                self._conn.execute(
+                    'INSERT INTO community_profile_departures(chat_id, user_id, departed_at) '
+                    'SELECT chat_id, user_id, ? FROM users WHERE chat_id=? AND user_id=? '
+                    'ON CONFLICT(chat_id, user_id) DO NOTHING',
+                    (departed_at, chat_id, user_id),
+                )
+
+    def prune_community_privacy(self, now: float) -> int:
+        day = 86400
+        instant = datetime.fromtimestamp(now, timezone.utc)
+        try:
+            proof_cutoff = instant.replace(year=instant.year - 5)
+        except ValueError:
+            # Feb. 29 has no corresponding calendar date five years earlier.
+            proof_cutoff = instant.replace(year=instant.year - 5, day=28)
+        with self.transaction():
+            profiles = self._conn.execute(
+                'DELETE FROM users WHERE last_seen<=? OR EXISTS (SELECT 1 '
+                'FROM community_profile_departures AS departure WHERE '
+                'departure.chat_id=users.chat_id AND departure.user_id=users.user_id '
+                'AND departure.departed_at<=?)', (now - 180 * day, now - 30 * day),
+            ).rowcount
+            self._conn.execute(
+                'DELETE FROM community_profile_departures WHERE departed_at<=?',
+                (now - 30 * day,),
+            )
+            self._conn.execute(
+                'DELETE FROM community_ai_consents WHERE revoked_at<=?',
+                (proof_cutoff.timestamp(),),
+            )
+        return profiles
 
     def record_user_event(
         self,
