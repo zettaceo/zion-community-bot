@@ -20,7 +20,9 @@ from .escalation import XAI_MODEL, XAI_PROVIDER, escalation_status
 from .knowledge_tools import KnowledgeTools
 from .logging_safe import contains_high_confidence_credential
 from .models import OperatingState
-from .response_guard import validate_public_response
+from .response_guard import public_fallback_for, public_fee_overview_reply, validate_public_response
+
+logger = logging.getLogger(__name__)
 
 NOTICE_VERSION = '1.0-2026-12-08'
 NOTICE = (
@@ -47,6 +49,10 @@ CIRCUIT_SETTING = 'community_xai_zdr_circuit'
 LOCAL_ONLY = (
     'A consulta ao Grok está indisponível. Você pode usar /help ou consultar '
     'as informações oficiais em https://swap-z.com.'
+)
+REVIEW_ONLY = (
+    'O Zion não conseguiu validar a resposta com a base pública da Z-SWAP. '
+    'Consulte as informações oficiais em https://swap-z.com.'
 )
 COMMANDS = re.compile(r'^/(?:ask|summary|translate)(?:@[A-Za-z0-9_]+)?\s+', re.IGNORECASE)
 
@@ -232,7 +238,7 @@ class CommunityAI:
                     await self._offer_consent(message)
                 return
         except Exception as exc:
-            logging.getLogger('zion.community_ai').warning(
+            logger.warning(
                 'Consulta local indisponível | error=%s', type(exc).__name__,
             )
         await message.reply_text(LOCAL_ONLY)
@@ -321,6 +327,8 @@ class CommunityAI:
                 if authorized():
                     response = await self._consult(topics, authorized)
         if not authorized():
+            if response != LOCAL_ONLY:
+                logger.info('Resposta da consulta retida | reason=authorization_lost')
             response = LOCAL_ONLY
         await message.reply_text(response, reply_to_message_id=message.message_id)
 
@@ -334,6 +342,8 @@ class CommunityAI:
             messages = [
                 {'role': 'system', 'content': (
                     'Responda em português de forma curta e com base apenas no material público aprovado. '
+                    'Ao informar taxas, preserve as condições por rede, rota e plano. Se citar uma tabela, '
+                    'inclua todos os planos aplicáveis e diferencie a taxa da plataforma dos custos de rede e terceiros. '
                     'Preserve qualificadores de disponibilidade. Não dê recomendações financeiras, '
                     'não solicite segredos, não invente informações e não execute ferramentas.'
                 )},
@@ -348,12 +358,26 @@ class CommunityAI:
                     notice_version=self.notice_version,
                 )
                 self.admission.settle(charge, result.input_tokens, result.output_tokens)
-                if validate_public_response(result.text, official_context=evidence).allowed:
+                check = validate_public_response(result.text, official_context=evidence)
+                if check.allowed:
                     return result.text
+                fallback = None
+                if check.reason == 'overbroad_platform_fee' and 'taxas e custos' in topics.split('; '):
+                    fallback = public_fee_overview_reply(evidence, topics)
+                if fallback is None:
+                    fallback = public_fallback_for(check.reason, official_context=evidence, question=topics)
+                fallback = 'Resposta da base pública da Z-SWAP:\n\n' + fallback
+                if validate_public_response(fallback, official_context=evidence).allowed:
+                    logger.info(
+                        'Resposta do Grok filtrada | reason=%s delivery=official_knowledge', check.reason,
+                    )
+                    return fallback
+                logger.info('Resposta do Grok filtrada | reason=%s delivery=withheld', check.reason)
+                return REVIEW_ONLY
             finally:
                 self.admission.retain_uncertain(charge)
         except Exception as exc:
-            logging.getLogger('zion.community_ai').warning(
+            logger.warning(
                 'Consulta ao provedor encerrada | error=%s', type(exc).__name__,
             )
         return LOCAL_ONLY
