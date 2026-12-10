@@ -79,6 +79,7 @@ class CommunityAITests(unittest.IsolatedAsyncioTestCase):
         self.key_zdr_header: str | None = 'true'
         self.post_zdr = 'true'
         self.reported_team = TEAM
+        self.response_payload = answer()
         self.provider = XaiCompletionProvider(
             self.store, model=MODEL, zdr_team_id=TEAM,
             zdr_failure=lambda: self.db.set_setting(CIRCUIT_SETTING, 'open'),
@@ -108,7 +109,7 @@ class CommunityAITests(unittest.IsolatedAsyncioTestCase):
             )
         assert request.method == 'POST' and request.url.path == '/v1/responses'
         headers = {} if self.post_zdr is None else {'x-zero-data-retention': self.post_zdr}
-        return httpx.Response(200, json=answer(), headers=headers)
+        return httpx.Response(200, json=self.response_payload, headers=headers)
 
     async def offer(self, original):
         prompt = msg(who=BOT, text='synthetic notice', mid=11, reply=original)
@@ -158,6 +159,37 @@ class CommunityAITests(unittest.IsolatedAsyncioTestCase):
 
         await self.app.accept(callback, bot_id=BOT.id)
         self.assertEqual(len(self.requests), 2)
+
+    async def test_overbroad_swap_fee_reply_uses_approved_knowledge_after_opt_in(self):
+        rejected = 'A cobrança da Z-SWAP vale para todos os swaps.'
+        self.response_payload = answer(rejected)
+        self.knowledge = KnowledgeBase(Path(__file__).resolve().parents[1] / 'knowledge')
+        self.assertFalse(self.knowledge.load_errors)
+        self.app = self.new_app()
+        original = msg(text='/ask Quais são as taxas do swap?')
+        callback = await self.offer(original)
+
+        with self.assertLogs('zion.community_ai', level='INFO') as captured, patch.object(
+            Message, 'reply_text', new_callable=AsyncMock,
+        ) as reply:
+            await self.app.accept(callback, bot_id=BOT.id)
+
+        reply.assert_awaited_once()
+        delivered = reply.call_args.args[0]
+        self.assertEqual(reply.call_args.kwargs['reply_to_message_id'], original.message_id)
+        self.assertIn('rotas EVM suportadas', delivered)
+        self.assertIn('Solana', delivered)
+        self.assertIn('Jupiter', delivered)
+        self.assertIn('Pilot/Einherjar', delivered)
+        self.assertNotIn(rejected, delivered)
+        log = '\n'.join(captured.output)
+        self.assertIn('reason=overbroad_platform_fee', log)
+        self.assertIn('delivery=official_knowledge', log)
+        self.assertNotIn(rejected, log)
+        self.assertNotIn(str(AUTHOR.id), log)
+        self.assertNotIn(str(CHAT.id), log)
+        self.assertEqual([request.method for request in self.requests], ['GET', 'POST'])
+        self.assertFalse(json.loads(self.requests[-1].content)['store'])
 
     async def test_incomplete_malformed_or_expired_pilot_blocks_external_consultation(self):
         self.seed_pilot_consent()
@@ -306,6 +338,23 @@ class CommunityAITests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(reply.call_args.args[0], LOCAL_ONLY)
         self.assertIsNone(self.app._consent(AUTHOR.id))
         self.assertEqual([r.method for r in self.requests], ['GET'])
+
+    async def test_revocation_during_inference_discards_provider_reply(self):
+        async def revoke_after_post(request):
+            response = await self.respond(request)
+            if request.method == 'POST':
+                self.app.revoke(AUTHOR.id)
+            return response
+
+        self.app.provider = XaiCompletionProvider(
+            self.store, model=MODEL, zdr_team_id=TEAM, transport=httpx.MockTransport(revoke_after_post),
+        )
+        callback = await self.offer(msg())
+        with patch.object(Message, 'reply_text', new_callable=AsyncMock) as reply:
+            await self.app.accept(callback, bot_id=BOT.id)
+            reply.assert_awaited_once_with(LOCAL_ONLY, reply_to_message_id=10)
+        self.assertIsNone(self.app._consent(AUTHOR.id))
+        self.assertEqual([request.method for request in self.requests], ['GET', 'POST'])
 
     async def test_pilot_expiry_while_opening_provider_client_stops_get(self):
         deadline = self.pilot_until.timestamp()
