@@ -9,7 +9,8 @@ import re
 import secrets
 import time
 import unicodedata
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from datetime import datetime
 
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Message, MessageEntity
 
@@ -35,6 +36,12 @@ NOTICE = (
 )
 BUTTON = 'Enviar minhas perguntas aos EUA e responder'
 NOTICE_HASH = hashlib.sha256(f'{NOTICE}\n{BUTTON}'.encode()).hexdigest()
+PILOT_NOTICE = (
+    'Homologação privada do ZION. Esta autorização vale somente neste grupo '
+    'e termina junto com a janela de teste.\n\n'
+    + NOTICE
+)
+PILOT_NOTICE_HASH = hashlib.sha256(f'{PILOT_NOTICE}\n{BUTTON}'.encode()).hexdigest()
 CALLBACK_PREFIX = 'zl6:'
 CIRCUIT_SETTING = 'community_xai_zdr_circuit'
 LOCAL_ONLY = (
@@ -126,6 +133,37 @@ class PendingConsent:
     prompt_id: int | None = None
 
 
+@dataclass(frozen=True, slots=True)
+class PilotScope:
+    chat_id: int = field(repr=False)
+    user_ids: frozenset[int] = field(repr=False)
+    expires_at: float
+
+    @classmethod
+    def from_settings(cls, settings) -> PilotScope | None:
+        if not re.fullmatch(r'-[1-9][0-9]*', settings.xai_pilot_chat_id):
+            return None
+        users = settings.xai_pilot_user_ids
+        if not users or any(not re.fullmatch(r'[1-9][0-9]*', user) for user in users):
+            return None
+        try:
+            expiry = datetime.fromisoformat(settings.xai_pilot_until)
+            if expiry.utcoffset() is None:
+                return None
+            return cls(
+                int(settings.xai_pilot_chat_id),
+                frozenset(int(user) for user in users),
+                expiry.timestamp(),
+            )
+        except (ValueError, OverflowError, OSError):
+            return None
+
+    def notice_version(self) -> str:
+        scope = json.dumps([self.chat_id, sorted(self.user_ids), self.expires_at])
+        revision = hashlib.sha256(scope.encode()).hexdigest()
+        return f'{NOTICE_VERSION}-piloto-{revision}'
+
+
 class CommunityAI:
     def __init__(self, db, settings, knowledge, store, provider, admission):
         self.db = db
@@ -134,24 +172,47 @@ class CommunityAI:
         self.store = store
         self.provider = provider
         self.admission = admission
+        self._pilot = PilotScope.from_settings(settings)
+        self.notice = PILOT_NOTICE
+        self.notice_hash = PILOT_NOTICE_HASH
+        self.notice_version = self._pilot.notice_version() if self._pilot else ''
         self.pending: dict[str, PendingConsent] = {}
         self._dispatch = asyncio.Lock()
 
     def retire_old_notices(self, now: float) -> int:
-        return self.db.retire_community_ai_notices(version=NOTICE_VERSION, digest=NOTICE_HASH, now=now)
+        if self._pilot is None or self._pilot.expires_at <= now:
+            return self.db.retire_community_ai_notices(version='', digest='', now=now)
+        return self.db.retire_community_ai_notices(
+            version=self.notice_version, digest=self.notice_hash, now=now,
+        )
 
     def available(self) -> bool:
         return bool(
-            self.provider is not None
+            self._pilot is not None
+            and self._pilot.expires_at > time.time()
+            and self.provider is not None
             and escalation_status(self.settings, self.store) == 'active'
             and self.settings.ai_enabled
             and self.db.get_operating_state() in {OperatingState.NORMAL, OperatingState.ELEVATED}
             and self.db.get_setting(CIRCUIT_SETTING) is None
         )
 
+    def _allowed(self, message: Message) -> bool:
+        pilot = self._pilot
+        author = message.from_user
+        return (
+            pilot is not None
+            and message.chat.type in {'group', 'supergroup'}
+            and message.chat.id == pilot.chat_id
+            and author is not None
+            and not author.is_bot
+            and author.id in pilot.user_ids
+            and self.available()
+        )
+
     def _consent(self, user_id: int) -> str | None:
         return self.db.active_community_ai_consent(
-            user_id=user_id, version=NOTICE_VERSION, digest=NOTICE_HASH,
+            user_id=user_id, version=self.notice_version, digest=self.notice_hash,
         )
 
     async def ask(self, message: Message) -> None:
@@ -163,7 +224,7 @@ class CommunityAI:
             await message.reply_text(LOCAL_ONLY)
             return
         try:
-            if self.available():
+            if self._allowed(message):
                 active = self._consent(message.from_user.id)
                 if active:
                     await self._answer(message, question, active)
@@ -177,6 +238,9 @@ class CommunityAI:
         await message.reply_text(LOCAL_ONLY)
 
     async def _offer_consent(self, message: Message) -> None:
+        if not self._allowed(message):
+            await message.reply_text(LOCAL_ONLY)
+            return
         now = time.monotonic()
         user_id = message.from_user.id
         chat_id = message.chat.id
@@ -191,7 +255,7 @@ class CommunityAI:
         self.pending[token] = PendingConsent(user_id, chat_id, message.message_id, original_hash, now + 600)
         try:
             prompt = await message.reply_text(
-                NOTICE,
+                self.notice,
                 reply_to_message_id=message.message_id,
                 reply_markup=InlineKeyboardMarkup([
                     [InlineKeyboardButton(BUTTON, callback_data=CALLBACK_PREFIX + token)],
@@ -227,12 +291,12 @@ class CommunityAI:
 
         del self.pending[token]
         try:
-            if not self.available():
+            if not self._allowed(original):
                 await query.answer(LOCAL_ONLY)
                 return
             self.db.accept_community_ai(
                 consent_id=token, user_id=pending.user_id,
-                version=NOTICE_VERSION, digest=NOTICE_HASH, now=time.time(),
+                version=self.notice_version, digest=self.notice_hash, now=time.time(),
             )
         except Exception:
             await query.answer('Não foi possível registrar sua autorização.')
@@ -247,7 +311,7 @@ class CommunityAI:
 
         def authorized() -> bool:
             try:
-                return self.available() and self._consent(user_id) == consent_id
+                return self._allowed(message) and self._consent(user_id) == consent_id
             except Exception:
                 return False
 
@@ -280,7 +344,8 @@ class CommunityAI:
             charge = self.admission.reserve(XAI_PROVIDER, XAI_MODEL, bound)
             try:
                 result = await self.provider.complete(
-                    messages, max_tokens=max_tokens, authorized=authorized, notice_version=NOTICE_VERSION,
+                    messages, max_tokens=max_tokens, authorized=authorized,
+                    notice_version=self.notice_version,
                 )
                 self.admission.settle(charge, result.input_tokens, result.output_tokens)
                 if validate_public_response(result.text, official_context=evidence).allowed:
