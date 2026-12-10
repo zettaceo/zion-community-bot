@@ -2434,7 +2434,7 @@ def _public_solana_fee_reply(official_context: str) -> str | None:
     return None
 
 
-def _public_fee_overview_reply(official_context: str, question: str = '') -> str | None:
+def public_fee_overview_reply(official_context: str, question: str = '') -> str | None:
     """EVM schedule + Solana condition, when BOTH reviewed sections are in context.
 
     Live 2026-11-07: "quais taxas vou pagar?" fell back to a Solana-only text
@@ -2663,7 +2663,7 @@ def public_fallback_for(reason: str, *, official_context: str = '', question: st
             return reply
         return PUBLIC_FALLBACK
     if reason in {'incomplete_plan_fee_matrix', 'overbroad_solana_fee_scope'}:
-        overview = _public_fee_overview_reply(official_context, question)
+        overview = public_fee_overview_reply(official_context, question)
         if overview is not None and not re.search(r'\b(?:' + _TIER_PATTERN + r')\b', _fold(question)):
             return overview
     if reason in {'incomplete_plan_fee_matrix', 'unsupported_spelled_plan_fee'}:
