@@ -175,6 +175,16 @@ UNGROUNDED_FALLBACK = (
 )
 
 
+# Reviewers allowed to cut or withhold replies, by measurement on
+# evaluations/grounding-review.jsonl (scripts/evaluate-grounding-review.py).
+# kimi-k3: 12/12 caught, 1/10 false positive (2026-11-02); retired from the
+# runtime on 2026-12-08, so no reviewer runs until grok-4.3 is measured.
+MEASURED_GROUNDING_REVIEWERS = frozenset({'kimi-k3'})
+# Escalation models strong enough to rewrite a guard-rejected reply (the
+# rewrite must still pass the full guard again). kimi-k2.6 never rewrote.
+REWRITE_MODELS = frozenset({'kimi-k3', 'grok-4.3'})
+
+
 def sanitize_for_ai(text: str) -> str:
     sanitized = TELEGRAM_TOKEN_REGEX.sub(
         "[REDACTED_TELEGRAM_TOKEN]",
@@ -1354,9 +1364,9 @@ class AIService:
         withhold; on any review failure the guard's accepted reply stands.
         """
         candidate = self._approved_candidate()
-        if candidate is None or candidate[0].model != 'kimi-k3':
-            # Only the reviewer that was measured (K3: 12/12 caught, 1/10
-            # false positive) may cut or withhold replies.
+        if candidate is None or candidate[0].model not in MEASURED_GROUNDING_REVIEWERS:
+            # Only a reviewer that was measured may cut or withhold replies
+            # (see MEASURED_GROUNDING_REVIEWERS); otherwise the guard stands.
             return answer
         if self._has_controlled_context(official_context):
             # CONTROLLED evidence never leaves the baseline provider; the
@@ -1407,7 +1417,7 @@ class AIService:
         text = None
         candidate = self._approved_candidate()
         try:
-            if (candidate is not None and candidate[0].model == 'kimi-k3'
+            if (candidate is not None and candidate[0].model in REWRITE_MODELS
                     and not self._has_controlled_context(official_context)):
                 import json as _json
                 approval, adapter = candidate
@@ -1521,7 +1531,7 @@ class AIService:
         return _replace(verdict, model=model, input_tokens=tokens[0], output_tokens=tokens[1])
 
     async def _converse_with_candidate(self, candidate, messages):
-        """K3 for the most delicate conversational turns; None falls back."""
+        """The approved escalation model for delicate conversational turns; None falls back."""
         import json as _json
         from .mistral import MistralRawResponse
         approval, adapter = candidate

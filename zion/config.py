@@ -156,9 +156,14 @@ class Settings:
     mistral_min_request_interval_ms: int
     mistral_rate_limit_retries: int
     mistral_rate_limit_max_delay_seconds: float
-    # Kimi K3 escalation for hard PUBLIC-evidence turns (objection,
-    # comparison, complex). Off unless the owner enables it with an expiring
-    # approval date; ai_daily_usd_cap bounds all provider spend per UTC day.
+    # xAI grok-4.3 escalation for hard PUBLIC-evidence turns (objection,
+    # comparison, complex) and tactful conversation turns. Off unless the
+    # owner enables it with an expiring approval date; ai_daily_usd_cap bounds
+    # all provider spend per UTC day (zion/escalation.py).
+    xai_escalation_enabled: bool = False
+    xai_approval_until: str = ""
+    xai_zdr_team_id: str = ""
+    # RETIRED: read only to warn that it is ignored. Kimi is never composed.
     kimi_escalation_enabled: bool = False
     kimi_approval_until: str = ""
     ai_daily_usd_cap: float = 2.0
@@ -508,6 +513,9 @@ class Settings:
                 5.0,
                 0.1,
             ),
+            xai_escalation_enabled=_bool("ZION_XAI_ESCALATION", False),
+            xai_approval_until=os.getenv("ZION_XAI_APPROVAL_UNTIL", "").strip(),
+            xai_zdr_team_id=os.getenv("ZION_XAI_ZDR_TEAM_ID", "").strip(),
             kimi_escalation_enabled=_bool("ZION_KIMI_ESCALATION", False),
             kimi_approval_until=os.getenv("ZION_KIMI_APPROVAL_UNTIL", "").strip(),
             ai_daily_usd_cap=_float("ZION_AI_DAILY_USD_CAP", 2.0, 0.01),

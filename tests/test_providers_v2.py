@@ -26,7 +26,7 @@ class ProviderSecretsTests(unittest.TestCase):
             kimi.write_atomic(new)
             self.assertEqual(kimi.read(), new)
             self.assertEqual(mistral.read(), other)
-            self.assertEqual(stores.statuses(), {'mistral': 'PRIVATE', 'kimi': 'PRIVATE'})
+            self.assertEqual(stores.statuses(), {'mistral': 'PRIVATE', 'kimi': 'PRIVATE', 'xai': 'MISSING'})
             self.assertEqual(kimi.path.stat().st_mode & 0o777, 0o600)
             self.assertEqual(kimi.directory.stat().st_mode & 0o777, 0o700)
             with self.assertRaises(SecretStoreError):

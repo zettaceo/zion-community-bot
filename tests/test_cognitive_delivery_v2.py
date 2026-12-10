@@ -10,6 +10,7 @@ import httpx
 from tests.helpers import make_settings
 from tests.test_conversation import FakeContext, make_update
 from tests.test_mistral_boundaries import FakePrivateSecretStore, SequenceAsyncClient
+from zion.ai_service import AIService
 from zion.telegram_app import Runtime, moderation_handler
 
 
@@ -25,7 +26,9 @@ class CognitiveDeliveryTests(unittest.TestCase):
             try:
                 ctx = FakeContext(rt)
                 ctx.application.bot_data['zion_multi_agent_started'] = True
-                rt.ai.client.secret_store = FakePrivateSecretStore()
+                # Exercise the legacy engine in isolation with a mock transport;
+                # the real Telegram runtime keeps this engine local.
+                rt.ai = AIService(settings, rt.db, rt.knowledge, FakePrivateSecretStore())
                 rt.multi_agent_transport = SimpleNamespace(send_message=AsyncMock(
                     return_value=SimpleNamespace(message_id=900)))
                 def response(message, finish):
