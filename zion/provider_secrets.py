@@ -10,6 +10,7 @@ from .secret_store import SecretStore
 class ProviderId(str, Enum):
     MISTRAL = 'mistral'
     KIMI = 'kimi'
+    XAI = 'xai'
 
 
 class ProviderSecretStore:

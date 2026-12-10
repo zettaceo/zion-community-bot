@@ -11,7 +11,7 @@ import secrets
 import time
 import unicodedata
 from collections import defaultdict, deque
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, timezone
 from enum import Enum
 from typing import Any
@@ -22,6 +22,7 @@ from telegram import (
     ChatPermissions,
     InlineKeyboardButton,
     InlineKeyboardMarkup,
+    Message,
     Update,
 )
 from telegram.constants import ChatAction, ChatMemberStatus
@@ -29,6 +30,7 @@ from telegram.ext import (
     Application,
     ApplicationHandlerStop,
     CallbackQueryHandler,
+    ChatMemberHandler,
     CommandHandler,
     ContextTypes,
     MessageHandler,
@@ -46,10 +48,11 @@ from . import idioma, partnership_lead
 from .response_guard import HANDOFF_CAPABILITY, HANDOFF_DONE_CAPABILITY, offers_human_handoff
 from .triage import SCAM_OUTREACH, decide_action
 from .provider_secrets import ProviderSecretStore
-from .providers import KimiCompletionProvider
-from .escalation import build_ai_composition, escalation_status, expiry_issues
-from .kimi_provisioning import (set_kimi_key_command, kimi_secret_capture_handler,
-                                cancel_kimi_key_command, kimi_status_command)
+from .providers import KimiCompletionProvider, XaiCompletionProvider
+from .provider_budget import ProviderTokenBudget
+from .runtime_cost import RequestAdmission
+from .escalation import XAI_MODEL, XAI_PROVIDER, build_xai_cost_budget, escalation_status, expiry_issues
+from .community_ai import CALLBACK_PREFIX, CIRCUIT_SETTING, CommunityAI, directly_addressed
 from .config import Settings
 from .language_recovery import recover_language
 from .conversation_state import (FragmentWindow, DialogueSummary, bounded_exchanges,
@@ -232,15 +235,36 @@ class Runtime:
                     "Cofre Mistral inseguro no startup; provider bloqueado."
                 )
             escalation_store = ProviderSecretStore(
-                settings.mistral_secret_path.parent / "providers").for_provider("kimi")
+                settings.mistral_secret_path.parent / "providers").for_provider("xai")
             self.ai = AIService(
-                settings,
+                replace(settings, ai_enabled=False, ai_observe=False),
                 self.db,
                 self.knowledge,
                 self.secret_store,
-                **build_ai_composition(settings, self.db, escalation_store),
             )
-            self.kimi_escalation_status = escalation_status(settings, escalation_store)
+            self.escalation_status = escalation_status(settings, escalation_store)
+            self.xai_secret_store = escalation_store
+            xai_provider = None
+            admission = None
+            if self.escalation_status == 'active' and re.fullmatch(
+                r'[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}', settings.xai_zdr_team_id,
+            ):
+                xai_provider = XaiCompletionProvider(
+                    escalation_store, model=XAI_MODEL, zdr_team_id=settings.xai_zdr_team_id,
+                    zdr_failure=lambda: self.db.set_setting(CIRCUIT_SETTING, 'open'),
+                )
+                cap = max(0, settings.ai_daily_token_budget)
+                admission = RequestAdmission(
+                    ProviderTokenBudget(
+                        self.db, daily_limit=cap,
+                        provider_limits={XAI_PROVIDER: cap}, model_limits={XAI_MODEL: cap},
+                    ),
+                    build_xai_cost_budget(settings, self.db),
+                )
+            self.community_ai = CommunityAI(
+                self.db, settings, self.knowledge, escalation_store, xai_provider, admission,
+            )
+            self.community_ai.retire_old_notices(time.time())
             self.health = HealthService(
                 settings,
                 self.db,
@@ -278,7 +302,13 @@ class Runtime:
             self.delivery_guard_last_error: str | None = None
             self.delivery_health_blocked = False
             self.delivery_health_block_reasons: tuple[str, ...] = ()
+            # Keep old one-shot capture markers clearable during migration.
+            # Kimi has no command handler and its adapter refuses live transport.
             self.kimi_secret_captures: dict[tuple[int, int], float] = {}
+            self.kimi_secret_store = ProviderSecretStore(
+                settings.mistral_secret_path.parent / "providers",
+            ).for_provider("kimi")
+            self.kimi_provisioning_client = KimiCompletionProvider(self.kimi_secret_store, model="kimi-k3")
             # Ephemeral (chat, user) -> monotonic time of the last seed warning.
             self.wallet_secret_warnings: dict[tuple[int, int], float] = {}
             self.wallet_secret_victims: dict[tuple[int, int], float] = {}
@@ -295,8 +325,6 @@ class Runtime:
             self.triage_limiter = AskRateLimiter(TRIAGE_REQUESTS_PER_MINUTE)
             self.triaged_updates: dict[tuple[int, int], float] = {}
             self.member_bot_replies: dict[tuple[int, int], list[tuple[float, str]]] = {}
-            self.kimi_secret_store = ProviderSecretStore(settings.mistral_secret_path.parent / "providers").for_provider("kimi")
-            self.kimi_provisioning_client = KimiCompletionProvider(self.kimi_secret_store, model="kimi-k3")
             self.mistral_secret_captures: dict[
                 tuple[int, int],
                 float,
@@ -3139,6 +3167,33 @@ def _control_center_view(
             markup,
         )
     if action == "ai":
+        if hasattr(rt, "community_ai"):
+            state = "CONFIGURED" if rt.community_ai.available() else "BLOCKED"
+            admission = rt.community_ai.admission
+            budget = admission.tokens if admission else rt.ai.provider_token_budget
+            accounting = "OK"
+            cost_status = "NOT CONFIGURED"
+            try:
+                provider_tokens = str(budget.totals()['providers'].get(XAI_PROVIDER, 0))
+                if admission:
+                    cost_status = str(admission.costs.totals()['total']) + " micro-USD estimated/reserved"
+            except Exception:
+                provider_tokens = cost_status = "UNAVAILABLE"
+                accounting = "FAIL-CLOSED"
+            return (
+                "AI & KNOWLEDGE\n"
+                f"Optional Grok lookup: {state}\n"
+                f"xAI store: {rt.xai_secret_store.status()}\n"
+                f"xAI model: {XAI_MODEL}\n"
+                f"Tokens today UTC: {provider_tokens}/{rt.settings.ai_daily_token_budget}\n"
+                f"Runtime ledger xAI tokens (charged/reserved): {provider_tokens}\n"
+                f"Runtime currency policy: {cost_status}\n"
+                f"Accounting: {accounting}\n"
+                "Kimi: RETIRED\n"
+                "Member consent and ZDR checked on each request. Moderation is local.\n"
+                f"Knowledge chunks: {len(rt.knowledge.chunks)}",
+                _control_center_back_markup(nonce),
+            )
         try:
             totals = rt.ai.provider_token_budget.totals()
             provider_tokens = str(totals['providers'].get('mistral', 0))
@@ -3161,12 +3216,13 @@ def _control_center_view(
             "Runtime ledger: UTC, starts at release adoption; not currency billing\n"
             f"Runtime currency policy: {cost_status}\n"
             f"Accounting: {'OK' if rt.ai.accounting_healthy else 'FAIL-CLOSED'}\n"
-            f"Kimi store: {rt.kimi_secret_store.status()}\n"
-            f"Kimi activation: {'ACTIVE' if rt.kimi_escalation_status == 'active' else 'BLOCKED'}"
-            f" ({rt.kimi_escalation_status}"
-            + (f", até {rt.settings.kimi_approval_until}, teto US$ {rt.settings.ai_daily_usd_cap:.2f}/dia"
-               if rt.kimi_escalation_status == 'active' else '') + ")\n"
-            "Kimi registration: /setkimikey (private operator chat only)\n"
+            f"xAI store: {rt.xai_secret_store.status()}\n"
+            f"xAI escalation (grok-4.3): {'ACTIVE' if rt.escalation_status == 'active' else 'BLOCKED'}"
+            f" ({rt.escalation_status}"
+            + (f", até {rt.settings.xai_approval_until}, teto US$ {rt.settings.ai_daily_usd_cap:.2f}/dia"
+               if rt.escalation_status == 'active' else '') + ")\n"
+            "xAI registration: scripts/provision-xai.py (local terminal only)\n"
+            "Kimi: RETIRED (no AI provider in China)\n"
             f"Provider ready: {rt.ai.enabled}\n"
             f"Circuit: {'OPEN' if rt.ai.circuit_open() else 'CLOSED'}\n"
             f"Knowledge chunks: {len(rt.knowledge.chunks)}\n"
@@ -3406,6 +3462,13 @@ async def privacy_command(
         return
 
     rt = runtime(context)
+    if hasattr(rt, "community_ai"):
+        await update.effective_message.reply_text(
+            "A moderação do ZION usa regras locais. Consultas opcionais ao Grok exigem "
+            "sua autorização. Use /revogar para interromper o envio e apagar o perfil ativo. "
+            "Política: https://swap-z.com/privacidade"
+        )
+        return
     observe = (
         "ATIVO / ON"
         if rt.settings.ai_observe and rt.ai.enabled
@@ -4270,10 +4333,24 @@ async def ask_command(
     ):
         return
 
+    if hasattr(rt, "community_ai"):
+        if getattr(update, "edited_message", None) is not None:
+            return
+        if update.effective_chat.type == "private" and not evaluate_dm_access(
+            DEFAULT_AGENT_REGISTRY.get(AgentId.ZION),
+            user_id=update.effective_user.id,
+            admin_user_ids=rt.settings.admin_user_ids,
+        ).allowed:
+            return
+
     if not rt.ask_limiter.allow(update.effective_user.id):
         await update.effective_message.reply_text(
             "Limite temporário de perguntas atingido. Tente novamente em instantes."
         )
+        return
+
+    if hasattr(rt, "community_ai"):
+        context.application.create_task(rt.community_ai.ask(update.effective_message), update=update)
         return
 
     answer = await rt.ai.answer(
@@ -4352,6 +4429,11 @@ async def summary_command(
         return
 
     rt = runtime(context)
+    if hasattr(rt, "community_ai"):
+        await update.effective_message.reply_text(
+            "Resumos de mensagens do Telegram estão desativados. Use /ask para dúvidas sobre a Z-SWAP."
+        )
+        return
     if not rt.ask_limiter.allow(update.effective_user.id):
         await update.effective_message.reply_text(
             "Limite temporário de IA atingido. Tente novamente em instantes."
@@ -4414,6 +4496,11 @@ async def translate_command(
         return
 
     rt = runtime(context)
+    if hasattr(rt, "community_ai"):
+        await update.effective_message.reply_text(
+            "A tradução de mensagens do Telegram está desativada."
+        )
+        return
     if not rt.ask_limiter.allow(update.effective_user.id):
         await update.effective_message.reply_text(
             "Limite temporário de IA atingido. Tente novamente em instantes."
@@ -6809,6 +6896,10 @@ async def command_guard_handler(
     if chat.type == "private":
         return
 
+    # Exercise of privacy rights remains available in degraded/lockdown modes.
+    if re.fullmatch(r"/revogar(?:@[A-Za-z0-9_]+)?", text.strip(), re.IGNORECASE):
+        return
+
     admin = await is_admin(
         update,
         context,
@@ -7028,6 +7119,10 @@ async def moderation_handler(
                 "dm_creator_only",
             )
             return
+        if hasattr(rt, "community_ai") and isinstance(message, Message):
+            if message.text and getattr(update, "edited_message", None) is None and rt.ask_limiter.allow(user.id):
+                context.application.create_task(rt.community_ai.ask(message), update=update)
+            return
         await answer_natural_conversation(
             update,
             context,
@@ -7204,6 +7299,21 @@ async def moderation_handler(
                 exc,
             )
         return
+
+    if hasattr(rt, "community_ai") and isinstance(message, Message):
+        if not message.text or getattr(update, "edited_message", None) is not None:
+            return
+        bot_id, bot_username = _bot_identity(context)
+        local = _security_refusal_reply(text) or _community_help_reply(text)
+        if local:
+            await message.reply_text(local)
+            return
+        elif directly_addressed(message, bot_id=bot_id, username=bot_username):
+            if rt.ask_limiter.allow(user.id):
+                context.application.create_task(rt.community_ai.ask(message), update=update)
+            else:
+                await message.reply_text("Limite temporário de perguntas atingido. Tente novamente em instantes.")
+            return
 
     # Guardian decisions always run first. Only a safe message explicitly
     # addressed to ZION reaches the conversational AI.
@@ -7897,6 +8007,9 @@ def housekeeping_cycle(
         "dm_memory_deleted",
         lambda: rt.db.prune_dm_memory(now),
     )
+    if hasattr(rt, "community_ai"):
+        run_step("community_notices_retired", lambda: rt.community_ai.retire_old_notices(now))
+        run_step("community_profiles_deleted", lambda: rt.db.prune_community_privacy(now))
 
     if any(results.values()):
         logger.info(
@@ -8151,7 +8264,11 @@ async def operational_alert_cycle(
     if rt.delivery_guard_last_error:
         issues.append("delivery_safety_preflight_failed")
 
-    if rt.settings.ai_enabled:
+    if hasattr(rt, "community_ai"):
+        if rt.settings.ai_enabled and not rt.community_ai.available():
+            issues.append("community_xai_not_ready")
+        issues.extend(expiry_issues(rt.settings))
+    elif rt.settings.ai_enabled:
         if not rt.ai.accounting_healthy:
             issues.append("ai_accounting_fail_closed")
         if not rt.ai.enabled:
@@ -8788,6 +8905,54 @@ async def error_handler(
     )
 
 
+async def community_ai_consent_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if update.callback_query:
+        context.application.create_task(
+            runtime(context).community_ai.accept(update.callback_query, bot_id=context.bot.id), update=update,
+        )
+
+
+async def revoke_community_ai_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not update.effective_user or not update.effective_message:
+        return
+    rt = runtime(context)
+    user_id = update.effective_user.id
+    try:
+        rt.community_ai.revoke(user_id)
+    except Exception as exc:
+        logger.warning("Revogação da consulta indisponível | error=%s", type(exc).__name__)
+        await update.effective_message.reply_text(
+            "Não foi possível confirmar a revogação. Tente novamente ou escreva para privacidade@swap-z.com."
+        )
+        return
+    for cache in (
+        rt.dm_exchanges, rt.dm_languages, rt.triage_languages,
+        rt.member_recent_turns, rt.member_bot_replies,
+    ):
+        for key in tuple(cache):
+            if key[1] == user_id:
+                cache.pop(key)
+    rt.dm_loaded.difference_update(key for key in tuple(rt.dm_loaded) if key[1] == user_id)
+    await update.effective_message.reply_text(
+        "Autorização revogada e perfil ativo apagado. Você pode continuar no grupo normalmente."
+    )
+
+
+async def community_profile_membership(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    change = update.chat_member
+    if change is None:
+        return
+    member = change.new_chat_member
+    if member.user.is_bot:
+        return
+    departed_at = None
+    if member.status in {ChatMemberStatus.LEFT, ChatMemberStatus.BANNED} or (
+        member.status == ChatMemberStatus.RESTRICTED and not member.is_member
+    ):
+        departed_at = change.date.timestamp()
+    runtime(context).db.mark_community_departure(change.chat.id, member.user.id, departed_at)
+
+
 def build_application(settings: Settings | None = None) -> Application:
     settings = (settings or Settings.from_env()).with_primary_telegram_identity()
 
@@ -8835,9 +9000,7 @@ def build_application(settings: Settings | None = None) -> Application:
         "translate": translate_command,
         "help": help_command,
         "aistatus": ai_status_command,
-        "setkimikey": set_kimi_key_command,
-        "cancelkimikey": cancel_kimi_key_command,
-        "kimistatus": kimi_status_command,
+        "revogar": revoke_community_ai_command,
         "setmistralkey": set_mistral_key_command,
         "clearmistralkey": clear_mistral_key_command,
         "stats": stats_command,
@@ -8874,9 +9037,6 @@ def build_application(settings: Settings | None = None) -> Application:
         "amaclose": ama_close_command,
         "reloadkb": reload_knowledge_command,
     }
-
-    app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND,
-                                   kimi_secret_capture_handler), group=-4)
 
     # Group -3 captures only an explicitly armed private Mistral secret.
     # It runs before generic credential protection, persistence and moderation.
@@ -8915,6 +9075,8 @@ def build_application(settings: Settings | None = None) -> Application:
             pattern=r"^zc1:",
         )
     )
+    app.add_handler(CallbackQueryHandler(community_ai_consent_callback, pattern=rf"^{CALLBACK_PREFIX}"))
+    app.add_handler(ChatMemberHandler(community_profile_membership, ChatMemberHandler.CHAT_MEMBER))
 
     app.add_handler(
         MessageHandler(
@@ -8947,9 +9109,8 @@ def main() -> None:
             ",".join(issues),
         )
     logger.info(
-        "ZION iniciado | db=sqlite | ai_provider=mistral | ai_enabled=%s | observe=%s",
+        "ZION iniciado | db=sqlite | moderação local | consulta xAI habilitada=%s",
         settings.ai_enabled,
-        settings.ai_observe,
     )
     app.run_polling(
         allowed_updates=Update.ALL_TYPES,

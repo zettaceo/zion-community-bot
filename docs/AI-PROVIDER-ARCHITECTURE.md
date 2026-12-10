@@ -1,5 +1,53 @@
 # AI provider architecture v2 — research checkpoint
 
+## 2026-12-08 — xAI grok-4.3 replaces Kimi as the escalation model
+
+Owner decision (2026-12-07): the Z-SWAP Privacy Policy v1.0 says no AI
+provider in China is used, so the escalation model moves from Kimi K3
+(Moonshot AI) to xAI `grok-4.3`, which the Z-SWAP platform already uses, and
+only then is Kimi turned off. Mistral stays the baseline for everything else.
+
+- Activation (all three, or the service stays Mistral-only exactly as before):
+  `ZION_XAI_ESCALATION=true`, an unexpired `ZION_XAI_APPROVAL_UNTIL=YYYY-MM-DD`
+  (owner acceptance of quality, data handling and pricing, end of day UTC) and
+  a PRIVATE key in the provider store. The key goes in only through
+  `scripts/provision-xai.py`: TTY-only, hidden input, validated by
+  `GET https://api.x.ai/v1/models` before an atomic 0600 write; it prints
+  `runtime_activation=NO` because storing the key activates nothing.
+- Kimi is retired from the runtime: `ZION_KIMI_ESCALATION` is ignored with a
+  warning and Kimi is never composed. Re-adding a provider is a code change and
+  a new Policy version, not a flag. The Kimi adapter and `/setkimikey` remain
+  only as dormant code; nothing reads a stored Kimi key at runtime.
+- `XaiCompletionProvider` (`zion/providers.py`): `POST /v1/chat/completions`
+  with `max_completion_tokens`, `reasoning_effort="none"` and no tools, search
+  or streaming. `max_completion_tokens` caps only the visible output, so
+  reasoning stays off and any reported `reasoning_tokens` count as output. The
+  served id must be `grok-4.3` or its dated or `-latest` alias. Usage above the
+  caller's reservation (serialized bytes + 256 input, `max_tokens` output) is
+  refused as `usage_exceeds_reservation`: that turn keeps its reservation as an
+  uncertain charge, instead of settling an overrun that would poison both
+  ledgers and stop all AI.
+- Same data boundary Kimi had:
+  - demanding PUBLIC-evidence answers, without history;
+  - rewrites of a guard-rejected reply (PUBLIC context only; the rewrite must
+    pass the full guard again; `REWRITE_MODELS`);
+  - tactful conversation turns (`converse`: the member's message and that
+    conversation's recent turns, sanitized).
+  CONTROLLED context never leaves the baseline provider.
+- Grounding reviewer: only measured models may cut or withhold replies
+  (`MEASURED_GROUNDING_REVIEWERS`). K3 measured 12/12 caught and 1/10 false
+  positive. grok-4.3 must meet the same bar on
+  `scripts/evaluate-grounding-review.py --model grok-4.3` (12/12 caught,
+  ≤ 1/10 false positives, 0 unreadable) before it is added; until then the
+  pattern guard alone decides, as when the escalation is off.
+- Prices (`zion/evaluation_budget.py`): grok-4.3 at 1.25 USD/M input and
+  2.50 USD/M output, verified 2026-12-07 on docs.grok.com. Cached input
+  (0.20) is billed at the full input rate. Ministral was reverified the same
+  day. With the 45-day runtime window, reverify both by 2027-01-21; health
+  warns 14 days ahead. The daily USD cap (`ZION_AI_DAILY_USD_CAP`) covers
+  every provider together; one reservation is capped at 0.75 USD.
+
+
 Status: implementation in isolated branch; Mistral remains the only active runtime provider.
 The research observations below are dated 2026-10-18; subsequent checkpoints supersede implementation status.
 

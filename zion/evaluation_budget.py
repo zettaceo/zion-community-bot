@@ -43,9 +43,10 @@ class PriceSnapshot:
 # by TTL (default 5m) without publishing the rate, so input stays conservative
 # at 3 + 3 USD/M (cache miss + 5m write).
 PRICES = {
-    # Official docs.mistral.ai/models/ministral-3-8b-25-12, reverified 2026-11-19
-    # (0.15 USD/M input and output; unchanged since 2026-11-01).
-    'ministral-8b-2512': PriceSnapshot('ministral-8b-2512', 150000, 150000, date(2026, 11, 19)),
+    # Official docs.mistral.ai/models/ministral-3-8b-25-12, reverified 2026-12-07
+    # (0.15 USD/M input and output, GA, no deprecation notice; unchanged since
+    # 2026-11-01).
+    'ministral-8b-2512': PriceSnapshot('ministral-8b-2512', 150000, 150000, date(2026, 12, 7)),
     # Official docs.mistral.ai/models/mistral-small-4-0-26-03 (GA), verified
     # 2026-11-01: 0.15 USD/M input, 0.60 USD/M output.
     'mistral-small-2603': PriceSnapshot('mistral-small-2603', 150000, 600000, date(2026, 11, 1)),
@@ -54,6 +55,12 @@ PRICES = {
     'mistral-large-2512': PriceSnapshot('mistral-large-2512', 500000, 1500000, date(2026, 10, 19)),
     'kimi-k2.6': PriceSnapshot('kimi-k2.6', 950000, 4000000, date(2026, 10, 25)),
     'kimi-k3': PriceSnapshot('kimi-k3', 6000000, 15000000, date(2026, 11, 21)),
+    # xAI grok-4.3 verified 2026-12-07 (BRT) on the official docs (docs.x.ai now
+    # redirects to docs.grok.com: /docs/pricing and /developers/models/grok-4.3):
+    # input 1.25, cached input 0.20, output 2.50 USD/M below 200k prompt tokens
+    # (every request here is bounded far below: 48000 bytes of input). Cached
+    # input is priced at the full input rate; reasoning tokens count as output.
+    'grok-4.3': PriceSnapshot('grok-4.3', 1250000, 2500000, date(2026, 12, 7)),
 }
 
 
