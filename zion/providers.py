@@ -333,6 +333,8 @@ class XaiCompletionProvider:
         try:
             async with self._client() as client:
                 if self._zdr_team_id:
+                    if self._zdr_latched or authorized is None or not authorized():
+                        raise ProviderError('zdr_or_consent_blocked')
                     await self._check_key_boundary(client, headers, notice_version=notice_version)
                     if self._zdr_latched or authorized is None or not authorized():
                         raise ProviderError('zdr_or_consent_blocked')

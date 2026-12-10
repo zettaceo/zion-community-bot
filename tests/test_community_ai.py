@@ -1,8 +1,9 @@
 from __future__ import annotations
 
+import hashlib
 import json
 from dataclasses import replace
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
 import tempfile
@@ -16,7 +17,7 @@ from telegram.ext import ChatMemberHandler
 
 from tests.helpers import make_settings
 from zion.community_ai import (
-    CALLBACK_PREFIX, CIRCUIT_SETTING, LOCAL_ONLY, NOTICE_HASH, NOTICE_VERSION,
+    BUTTON, CALLBACK_PREFIX, CIRCUIT_SETTING, LOCAL_ONLY, NOTICE_HASH, NOTICE_VERSION,
     CommunityAI, directly_addressed, public_prompt_evidence, question_topics,
 )
 from zion.db import ZionDB
@@ -29,12 +30,13 @@ TEAM = '00000000-1111-2222-3333-444444444444'
 MODEL = 'grok-4.3'
 CHAT = Chat(-100001, Chat.SUPERGROUP)
 AUTHOR = User(12345, 'Synthetic Person', False)
+PARTICIPANT = User(56789, 'Participant', False)
 OTHER = User(78901, 'Other', False)
 BOT = User(99999, 'ZION', True)
 
 
-def msg(*, who=AUTHOR, text='/ask Como funcionam as taxas do swap?', mid=10, reply=None, entities=()):
-    return Message(mid, datetime.now(timezone.utc), CHAT, from_user=who, text=text,
+def msg(*, chat=CHAT, who=AUTHOR, text='/ask Como funcionam as taxas do swap?', mid=10, reply=None, entities=()):
+    return Message(mid, datetime.now(timezone.utc), chat, from_user=who, text=text,
                    reply_to_message=reply, entities=entities)
 
 
@@ -55,8 +57,12 @@ class CommunityAITests(unittest.IsolatedAsyncioTestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         root = Path(tmp.name)
+        self.pilot_until = datetime.now(timezone.utc).replace(microsecond=0) + timedelta(hours=1)
         self.settings = replace(make_settings(root), ai_enabled=True, xai_escalation_enabled=True,
-                                xai_zdr_team_id=TEAM, xai_approval_until='2099-01-01')
+                                xai_zdr_team_id=TEAM, xai_approval_until='2099-01-01',
+                                xai_pilot_chat_id=str(CHAT.id),
+                                xai_pilot_user_ids=(str(AUTHOR.id), str(PARTICIPANT.id)),
+                                xai_pilot_until=self.pilot_until.isoformat())
         (self.settings.knowledge_dir / 'official.md').write_text(
             '# Taxas de swap\nA taxa aparece antes de você assinar o swap.\n', encoding='utf-8',
         )
@@ -78,8 +84,17 @@ class CommunityAITests(unittest.IsolatedAsyncioTestCase):
             zdr_failure=lambda: self.db.set_setting(CIRCUIT_SETTING, 'open'),
             transport=httpx.MockTransport(self.respond),
         )
-        self.app = CommunityAI(self.db, self.settings, self.knowledge, self.store,
-                               self.provider, self.admission)
+        self.app = self.new_app()
+
+    def new_app(self, **changes):
+        return CommunityAI(self.db, replace(self.settings, **changes), self.knowledge,
+                           self.store, self.provider, self.admission)
+
+    def seed_pilot_consent(self, consent_id='accepted', *, user_id=AUTHOR.id):
+        self.db.accept_community_ai(
+            consent_id=consent_id, user_id=user_id, version=self.app.notice_version,
+            digest=self.app.notice_hash, now=time.time(),
+        )
 
     async def respond(self, request):
         self.requests.append(request)
@@ -99,7 +114,11 @@ class CommunityAITests(unittest.IsolatedAsyncioTestCase):
         prompt = msg(who=BOT, text='synthetic notice', mid=11, reply=original)
         with patch.object(Message, 'reply_text', new_callable=AsyncMock, return_value=prompt) as reply:
             await self.app.ask(original)
-            callback_data = reply.call_args.kwargs['reply_markup'].inline_keyboard[0][0].callback_data
+            self.assertEqual(reply.call_args.args[0], self.app.notice)
+            button = reply.call_args.kwargs['reply_markup'].inline_keyboard[0][0]
+            self.assertEqual(button.text, BUTTON)
+            callback_data = button.callback_data
+        self.assertEqual(self.app.notice_hash, hashlib.sha256(f'{self.app.notice}\n{BUTTON}'.encode()).hexdigest())
         self.assertTrue(callback_data.startswith(CALLBACK_PREFIX))
         self.assertEqual(self.requests, [])
         return SimpleNamespace(data=callback_data, message=prompt, from_user=AUTHOR, answer=AsyncMock())
@@ -110,7 +129,7 @@ class CommunityAITests(unittest.IsolatedAsyncioTestCase):
         callback = await self.offer(original)
 
         for bad in (
-            SimpleNamespace(**{**vars(callback), 'from_user': OTHER}),
+            SimpleNamespace(**{**vars(callback), 'from_user': PARTICIPANT}),
             SimpleNamespace(**{**vars(callback), 'message': msg(who=BOT, mid=99, reply=original)}),
             SimpleNamespace(**{**vars(callback), 'message': msg(
                 who=BOT, mid=11, reply=msg(text='/ask mensagem editada qual taxa do swap?'),
@@ -133,29 +152,93 @@ class CommunityAITests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn('previous_response_id', sent)
         self.assertEqual(len(sent['input']), 2)
         body = json.dumps(sent)
-        for private in ('Synthetic Person', '@other', 'third.example', '200.32.19.2', '12345'):
+        for private in ('Synthetic Person', '@other', 'third.example', '200.32.19.2', str(AUTHOR.id), str(CHAT.id)):
             self.assertNotIn(private, body)
         self.assertIn('Temas da consulta', body)
 
         await self.app.accept(callback, bot_id=BOT.id)
         self.assertEqual(len(self.requests), 2)
 
+    async def test_incomplete_malformed_or_expired_pilot_blocks_external_consultation(self):
+        self.seed_pilot_consent()
+        for change in (
+            {'xai_pilot_chat_id': ''},
+            {'xai_pilot_chat_id': 'not-a-group'},
+            {'xai_pilot_chat_id': str(AUTHOR.id)},
+            {'xai_pilot_user_ids': ()},
+            {'xai_pilot_user_ids': (str(AUTHOR.id), 'invalid')},
+            {'xai_pilot_until': ''},
+            {'xai_pilot_until': self.pilot_until.replace(tzinfo=None).isoformat()},
+            {'xai_pilot_until': (self.pilot_until - timedelta(hours=2)).isoformat()},
+        ):
+            with self.subTest(change=change):
+                app = self.new_app(**change)
+                self.assertFalse(app.available())
+                with patch.object(Message, 'reply_text', new_callable=AsyncMock) as reply:
+                    await app.ask(msg())
+                    reply.assert_awaited_once_with(LOCAL_ONLY)
+                self.assertFalse(app.pending)
+                self.assertEqual(self.requests, [])
+
+    async def test_wrong_group_private_chat_or_unauthorized_user_cannot_use_valid_proof(self):
+        self.seed_pilot_consent()
+        self.seed_pilot_consent('outside-user', user_id=OTHER.id)
+        for message in (
+            msg(chat=Chat(-100002, Chat.SUPERGROUP)),
+            msg(chat=Chat(AUTHOR.id, Chat.PRIVATE)),
+            msg(who=OTHER),
+        ):
+            with self.subTest(chat_type=message.chat.type, user=message.from_user.id):
+                with patch.object(Message, 'reply_text', new_callable=AsyncMock) as reply:
+                    await self.app.ask(message)
+                    reply.assert_awaited_once_with(LOCAL_ONLY)
+                self.assertFalse(self.app.pending)
+                self.assertEqual(self.requests, [])
+
+    async def test_expiry_before_click_blocks_persistence_and_network(self):
+        callback = await self.offer(msg())
+        with patch('zion.community_ai.time.time', return_value=self.pilot_until.timestamp()):
+            await self.app.accept(callback, bot_id=BOT.id)
+        callback.answer.assert_awaited_once_with(LOCAL_ONLY)
+        self.assertIsNone(self.app._consent(AUTHOR.id))
+        count = self.db._conn.execute('SELECT count(*) FROM community_ai_consents').fetchone()[0]
+        self.assertEqual(count, 0)
+        self.assertEqual(self.requests, [])
+
+    async def test_scope_changes_require_new_proof(self):
+        self.seed_pilot_consent()
+        self.assertEqual(self.app._consent(AUTHOR.id), 'accepted')
+        for change, chat in (
+            ({'xai_pilot_chat_id': '-100002'}, Chat(-100002, Chat.SUPERGROUP)),
+            ({'xai_pilot_user_ids': (str(AUTHOR.id),)}, CHAT),
+            ({'xai_pilot_until': (self.pilot_until + timedelta(minutes=5)).isoformat()}, CHAT),
+        ):
+            with self.subTest(change=change):
+                app = self.new_app(**change)
+                self.assertNotEqual((app.notice_version, app.notice_hash),
+                                    (self.app.notice_version, self.app.notice_hash))
+                self.assertIsNone(app._consent(AUTHOR.id))
+                with patch.object(Message, 'reply_text', new_callable=AsyncMock,
+                                  return_value=msg(chat=chat, who=BOT, mid=11)) as reply:
+                    await app.ask(msg(chat=chat))
+                self.assertEqual(reply.call_args.args[0], app.notice)
+                self.assertIn('reply_markup', reply.call_args.kwargs)
+                self.assertEqual(self.requests, [])
+
     async def test_restart_expires_pending_but_preserves_accepted_proof(self):
         source = msg()
         callback = await self.offer(source)
-        restarted = CommunityAI(self.db, self.settings, self.knowledge, self.store,
-                                self.provider, self.admission)
+        restarted = self.new_app()
         await restarted.accept(callback, bot_id=BOT.id)
         self.assertEqual(self.requests, [])
-        self.db.accept_community_ai(consent_id='accepted-1', user_id=AUTHOR.id,
-                                    version=NOTICE_VERSION, digest=NOTICE_HASH, now=time.time())
+        self.seed_pilot_consent('accepted-1')
         fresh_db = ZionDB(self.settings.db_path)
         fresh_db.initialize()
         self.addCleanup(fresh_db.close)
         self.assertEqual(fresh_db.active_community_ai_consent(
-            user_id=AUTHOR.id, version=NOTICE_VERSION, digest=NOTICE_HASH), 'accepted-1')
+            user_id=AUTHOR.id, version=restarted.notice_version, digest=restarted.notice_hash), 'accepted-1')
         self.assertIsNone(fresh_db.active_community_ai_consent(
-            user_id=AUTHOR.id, version=NOTICE_VERSION, digest='changed hash'))
+            user_id=AUTHOR.id, version=restarted.notice_version, digest='changed hash'))
 
     async def test_invalid_zdr_status_or_team_in_body_blocks_inference(self):
         self.db.accept_community_ai(consent_id='intent', user_id=AUTHOR.id,
@@ -198,8 +281,7 @@ class CommunityAITests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual([request.method for request in self.requests], ['GET'])
 
     async def test_zdr_failure_during_inference_discards_response_and_persists_circuit(self):
-        self.db.accept_community_ai(consent_id='accepted', user_id=AUTHOR.id,
-                                    version=NOTICE_VERSION, digest=NOTICE_HASH, now=time.time())
+        self.seed_pilot_consent()
         self.post_zdr = None
         with patch.object(Message, 'reply_text', new_callable=AsyncMock) as reply:
             await self.app.ask(msg())
@@ -218,13 +300,51 @@ class CommunityAITests(unittest.IsolatedAsyncioTestCase):
         self.app.provider = XaiCompletionProvider(
             self.store, model=MODEL, zdr_team_id=TEAM, transport=httpx.MockTransport(revoke_after_get),
         )
-        self.db.accept_community_ai(consent_id='accepted', user_id=AUTHOR.id,
-                                    version=NOTICE_VERSION, digest=NOTICE_HASH, now=time.time())
+        self.seed_pilot_consent()
         with patch.object(Message, 'reply_text', new_callable=AsyncMock) as reply:
             await self.app.ask(msg())
             self.assertEqual(reply.call_args.args[0], LOCAL_ONLY)
         self.assertIsNone(self.app._consent(AUTHOR.id))
         self.assertEqual([r.method for r in self.requests], ['GET'])
+
+    async def test_pilot_expiry_while_opening_provider_client_stops_get(self):
+        deadline = self.pilot_until.timestamp()
+        current = deadline - 1
+        enter = httpx.AsyncClient.__aenter__
+
+        async def enter_after_expiry(client):
+            nonlocal current
+            opened = await enter(client)
+            current = deadline
+            return opened
+
+        self.seed_pilot_consent()
+        with patch('zion.community_ai.time.time', side_effect=lambda: current), patch.object(
+            httpx.AsyncClient, '__aenter__', enter_after_expiry,
+        ), patch.object(Message, 'reply_text', new_callable=AsyncMock) as reply:
+            await self.app.ask(msg())
+            reply.assert_awaited_once_with(LOCAL_ONLY, reply_to_message_id=10)
+        self.assertEqual(self.requests, [])
+
+    async def test_pilot_expiry_during_zdr_preflight_stops_post(self):
+        current = self.pilot_until.timestamp() - 1
+
+        async def expire_after_get(request):
+            nonlocal current
+            response = await self.respond(request)
+            current = self.pilot_until.timestamp()
+            return response
+
+        self.app.provider = XaiCompletionProvider(
+            self.store, model=MODEL, zdr_team_id=TEAM, transport=httpx.MockTransport(expire_after_get),
+        )
+        self.seed_pilot_consent()
+        with patch('zion.community_ai.time.time', side_effect=lambda: current), patch.object(
+            Message, 'reply_text', new_callable=AsyncMock,
+        ) as reply:
+            await self.app.ask(msg())
+            reply.assert_awaited_once_with(LOCAL_ONLY, reply_to_message_id=10)
+        self.assertEqual([request.method for request in self.requests], ['GET'])
 
     def test_revoke_profile_and_consent_have_separate_retention(self):
         start = datetime(2026, 12, 8, tzinfo=timezone.utc).timestamp()
@@ -256,6 +376,18 @@ class CommunityAITests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.db._conn.execute(
             'SELECT revoked_at FROM community_ai_consents WHERE consent_id=?', ('retired',),
         ).fetchone()[0], now)
+
+    def test_expired_pilot_proof_is_retired_without_another_user_action(self):
+        self.seed_pilot_consent()
+        deadline = self.pilot_until.timestamp()
+        self.assertEqual(self.app.retire_old_notices(deadline - 1), 0)
+        self.assertEqual(self.app.retire_old_notices(deadline), 1)
+        self.assertEqual(self.app.retire_old_notices(deadline + 60), 0)
+        proof = self.db._conn.execute(
+            'SELECT notice_sha256, revoked_at FROM community_ai_consents WHERE consent_id=?', ('accepted',),
+        ).fetchone()
+        self.assertEqual(tuple(proof), (self.app.notice_hash, deadline))
+        self.assertIsNone(self.app._consent(AUTHOR.id))
 
     def test_direct_intent_is_explicit_and_projection_is_closed(self):
         self.assertFalse(directly_addressed(msg(text='ZION pode fazer swap'), bot_id=BOT.id, username='zionbot'))
