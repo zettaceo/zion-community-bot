@@ -30,6 +30,11 @@ from .models import (
 )
 from .secret_store import SecretStore
 from .router import _fold
+from .local_answers import local_answer
+
+# A reviewed section read out without any model (zion/local_answers.py). Kept
+# apart from "zion-local", which names the fixed local templates (wallet triage).
+LOCAL_KNOWLEDGE_MODEL = "zion-knowledge"
 from .response_guard import (TRANSFORMED_SCAM_NOTICE, is_broad_product_comparison,
                              public_fallback_for, repair_public_response,
                              scam_surface_reason,
@@ -823,6 +828,26 @@ class AIService:
                 model="zion-local",
             )
 
+        if not self.enabled:
+            # No model in this runtime: answer from the reviewed sections
+            # themselves (zion/local_answers.py) instead of "não consigo".
+            local = local_answer(self.knowledge, safe_question, agent_id=selected_agent)
+            if local is not None:
+                self._record_ai_event(
+                    chat_id=chat_id,
+                    user_id=user_id,
+                    purpose="support_answer",
+                    model=LOCAL_KNOWLEDGE_MODEL,
+                    success=True,
+                    input_hash=question_hash,
+                    metadata={
+                        "knowledge_hits": len(local.headings),
+                        "provider_called": False,
+                        "local_answer": local.source,
+                    },
+                )
+                return AIAnswer(text=local.text, model=LOCAL_KNOWLEDGE_MODEL)
+
         if not context.strip():
             self._record_knowledge_gap(
                 question_hash=question_hash,
@@ -861,8 +886,8 @@ class AIService:
         if not self.enabled:
             return AIAnswer(
                 text=(
-                    "Ainda não consigo responder por IA, mas a proteção da "
-                    "comunidade continua ativa."
+                    "Ainda não tenho uma resposta oficial pronta para isso. "
+                    "Se quiser, reformule a pergunta ou fale com a equipe da Z-SWAP."
                 ),
                 model=self.settings.mistral_model,
             )

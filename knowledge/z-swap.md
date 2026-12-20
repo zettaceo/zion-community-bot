@@ -75,4 +75,4 @@ Nunca compartilhe seed phrase, recovery phrase, chave privada, senha ou token. D
 
 # Canais oficiais
 
-O endereço público do produto é swap-z.app e o ecossistema ZETTA usa zettaword.global. Outros canais só devem ser tratados como oficiais quando forem confirmados pela equipe da Z-SWAP em um canal já verificado.
+O endereço público do produto é swap-z.com e o ecossistema ZETTA usa zettaword.global. Outros canais só devem ser tratados como oficiais quando forem confirmados pela equipe da Z-SWAP em um canal já verificado.

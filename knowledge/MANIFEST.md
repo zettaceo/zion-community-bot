@@ -13,7 +13,7 @@ model context is built.
       "file": "community.md",
       "classification": "PUBLIC",
       "status": "CURRENT",
-      "version": "2026-09-24",
+      "version": "2026-12-20",
       "source_identity": "zion-community-policy",
       "allowed_agents": [
         "zion",
@@ -22,7 +22,7 @@ model context is built.
       "id": "zion-community-policy",
       "title": "Z-SWAP Community",
       "source_type": "curated_local_projection",
-      "snapshot_date": "2026-09-24",
+      "snapshot_date": "2026-12-20",
       "authority": "zion-community-policy",
       "supersedes": [],
       "superseded_by": null,
@@ -80,7 +80,7 @@ model context is built.
       "file": "z-swap.md",
       "classification": "PUBLIC",
       "status": "CURRENT",
-      "version": "166fd5be9c28fb2ffaaffd9413bf61c40f492698@2026-10-16+routing-2026-10-21@986ae759",
+      "version": "166fd5be9c28fb2ffaaffd9413bf61c40f492698@2026-10-16+routing-2026-10-21@986ae759+canais-2026-12-20",
       "source_identity": "zswap-curated-public-snapshot",
       "allowed_agents": [
         "zion",
@@ -126,7 +126,7 @@ model context is built.
       "file": "zion-faq.md",
       "classification": "PUBLIC",
       "status": "CURRENT",
-      "version": "2026-09-24",
+      "version": "2026-12-20",
       "source_identity": "zion-community-faq",
       "allowed_agents": [
         "zion",
@@ -135,7 +135,7 @@ model context is built.
       "id": "zion-community-faq",
       "title": "ZION — Community FAQ",
       "source_type": "curated_local_projection",
-      "snapshot_date": "2026-09-24",
+      "snapshot_date": "2026-12-20",
       "authority": "zion-community-faq",
       "supersedes": [],
       "superseded_by": null,
@@ -253,6 +253,29 @@ model context is built.
       "freshness": "snapshot_only",
       "valid_until": null,
       "notes": "Owner-approved 2026-11-02 recognition guide for third-party wallets; not a compatibility list. Recheck icons and names when wallets rebrand. Drained-wallet / malicious-approval section owner-approved 2026-11-19."
+    },
+    {
+      "file": "whitelist-bifrost.md",
+      "classification": "PUBLIC",
+      "status": "CURRENT",
+      "version": "2026-12-20",
+      "source_identity": "zswap-public-whitelist-bifrost",
+      "allowed_agents": [
+        "zion",
+        "mimir",
+        "eir",
+        "freyr"
+      ],
+      "id": "zswap-public-whitelist-bifrost",
+      "title": "Whitelist do Founder Pass e BIFRÖST",
+      "source_type": "curated_local_projection",
+      "snapshot_date": "2026-12-20",
+      "authority": "zswap-public-whitelist-bifrost",
+      "supersedes": [],
+      "superseded_by": null,
+      "freshness": "snapshot_only",
+      "valid_until": null,
+      "notes": "Projection of the public swap-z.com texts on 2026-12-20 (main 8add8af): /whitelist, /whitelist/membro, Regras do BIFRÖST v1.1 and Terms clause 16. Recheck when those texts get a new version."
     }
   ]
 }

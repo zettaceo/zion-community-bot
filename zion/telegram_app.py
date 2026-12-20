@@ -52,7 +52,8 @@ from .providers import KimiCompletionProvider, XaiCompletionProvider
 from .provider_budget import ProviderTokenBudget
 from .runtime_cost import RequestAdmission
 from .escalation import XAI_MODEL, XAI_PROVIDER, build_xai_cost_budget, escalation_status, expiry_issues
-from .community_ai import CALLBACK_PREFIX, CIRCUIT_SETTING, CommunityAI, directly_addressed
+from .community_ai import (CALLBACK_PREFIX, CIRCUIT_SETTING, CommunityAI, community_scope_invalid,
+                           directly_addressed)
 from .config import Settings
 from .language_recovery import recover_language
 from .conversation_state import (FragmentWindow, DialogueSummary, bounded_exchanges,
@@ -1843,6 +1844,36 @@ def _casual_conversation_reply(question: str) -> str | None:
     return None
 
 
+
+def community_spend_issues(settings, community) -> list[str]:
+    """Money signals of the community consultation, for the admin alerts.
+
+    The cap itself is enforced by the runtime budget; these say when the day
+    is close to it or over it, and when the token budget would stop Grok
+    before the daily target could even be reached (the 50 000 default stops
+    it after about 30 consultations, 2026-12-20).
+    """
+    issues: list[str] = []
+    if community_scope_invalid(settings):
+        issues.append("community_xai_scope_invalid")
+    if not community.scope.startswith("community") or community.admission is None:
+        return issues
+    spent = community.spend_today_micro_usd()
+    cap = max(1, int(round(settings.ai_daily_usd_cap * 1_000_000)))
+    if spent is None:
+        issues.append("community_xai_spend_unknown")
+    elif spent >= cap:
+        issues.append("community_xai_budget_exhausted")
+    elif spent * 5 >= cap * 4:
+        issues.append("community_xai_spend_80pct")
+    price = getattr(community.admission.costs, "prices", {}).get(XAI_MODEL)
+    tokens = settings.ai_daily_token_budget
+    if price is not None and tokens > 0:
+        reachable = tokens * price.input_micro_usd_per_million // 1_000_000
+        if reachable < community.daily_target_micro_usd():
+            issues.append("community_xai_token_cap_below_target")
+    return issues
+
 def _routing_inbound(
     update: Update,
     source_agent: AgentId,
@@ -3180,17 +3211,33 @@ def _control_center_view(
             except Exception:
                 provider_tokens = cost_status = "UNAVAILABLE"
                 accounting = "FAIL-CLOSED"
+            community = rt.community_ai
+            spent = community.spend_today_micro_usd()
+            spend_line = (
+                "UNAVAILABLE" if spent is None else
+                f"US$ {spent / 1_000_000:.4f} of target US$ {community.daily_target_micro_usd() / 1_000_000:.2f}"
+                f" (cap US$ {rt.settings.ai_daily_usd_cap:.2f})"
+            )
+            stats = community.stats
             return (
                 "AI & KNOWLEDGE\n"
                 f"Optional Grok lookup: {state}\n"
+                f"Scope: {community.scope}\n"
                 f"xAI store: {rt.xai_secret_store.status()}\n"
                 f"xAI model: {XAI_MODEL}\n"
                 f"Tokens today UTC: {provider_tokens}/{rt.settings.ai_daily_token_budget}\n"
                 f"Runtime ledger xAI tokens (charged/reserved): {provider_tokens}\n"
                 f"Runtime currency policy: {cost_status}\n"
+                f"Grok spend today UTC: {spend_line}\n"
+                f"Economy mode: {'ON' if community.economy() else 'OFF'}"
+                f" (Grok per member/day: {community.quota()})\n"
+                f"Answer cache: {community.cache_entries()} entries, {stats['cache_hits']} hits\n"
+                f"Since start: {stats['local']} official answers, {stats['no_answer']} without one,"
+                f" {stats['grok_calls']} Grok calls, {stats['limited']} limited\n"
                 f"Accounting: {accounting}\n"
                 "Kimi: RETIRED\n"
-                "Member consent and ZDR checked on each request. Moderation is local.\n"
+                "Official base first; Grok only for hard questions, with member consent and ZDR.\n"
+                "Moderation is local.\n"
                 f"Knowledge chunks: {len(rt.knowledge.chunks)}",
                 _control_center_back_markup(nonce),
             )
@@ -4350,7 +4397,7 @@ async def ask_command(
         return
 
     if hasattr(rt, "community_ai"):
-        context.application.create_task(rt.community_ai.ask(update.effective_message), update=update)
+        context.application.create_task(rt.community_ai.respond(update.effective_message), update=update)
         return
 
     answer = await rt.ai.answer(
@@ -7121,7 +7168,7 @@ async def moderation_handler(
             return
         if hasattr(rt, "community_ai") and isinstance(message, Message):
             if message.text and getattr(update, "edited_message", None) is None and rt.ask_limiter.allow(user.id):
-                context.application.create_task(rt.community_ai.ask(message), update=update)
+                context.application.create_task(rt.community_ai.respond(message), update=update)
             return
         await answer_natural_conversation(
             update,
@@ -7310,7 +7357,8 @@ async def moderation_handler(
             return
         elif directly_addressed(message, bot_id=bot_id, username=bot_username):
             if rt.ask_limiter.allow(user.id):
-                context.application.create_task(rt.community_ai.ask(message), update=update)
+                # Official base first; Grok only for the hard ones (respond()).
+                context.application.create_task(rt.community_ai.respond(message), update=update)
             else:
                 await message.reply_text("Limite temporário de perguntas atingido. Tente novamente em instantes.")
             return
@@ -8268,6 +8316,7 @@ async def operational_alert_cycle(
         if rt.settings.ai_enabled and not rt.community_ai.available():
             issues.append("community_xai_not_ready")
         issues.extend(expiry_issues(rt.settings))
+        issues.extend(community_spend_issues(rt.settings, rt.community_ai))
     elif rt.settings.ai_enabled:
         if not rt.ai.accounting_healthy:
             issues.append("ai_accounting_fail_closed")
