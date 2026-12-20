@@ -1,4 +1,11 @@
-"""Explicit, versioned consent for the optional ZION community consultation."""
+"""Explicit, versioned consent for the optional ZION community consultation.
+
+Since 2026-12-20 a direct question is answered from the approved public base
+first (zion/local_answers.py, free). Grok is consulted only for the questions
+the base cannot settle on its own, only in the approved groups, only after the
+member's consent, and inside the daily money cap, a per-member daily quota and
+an in-memory answer cache keyed by the exact prompt (respond()).
+"""
 from __future__ import annotations
 
 import asyncio
@@ -10,7 +17,7 @@ import secrets
 import time
 import unicodedata
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timezone
 
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Message, MessageEntity
 
@@ -18,8 +25,10 @@ from .agents import AgentId
 from .ai_service import sanitize_for_ai
 from .escalation import XAI_MODEL, XAI_PROVIDER, escalation_status
 from .knowledge_tools import KnowledgeTools
+from .local_answers import HIGH, local_answer, question_is_complex, small_talk_reply
 from .logging_safe import contains_high_confidence_credential
 from .models import OperatingState
+from .provider_budget import ProviderBudgetError
 from .response_guard import public_fallback_for, public_fee_overview_reply, validate_public_response
 
 logger = logging.getLogger(__name__)
@@ -54,6 +63,21 @@ REVIEW_ONLY = (
     'O Zion não conseguiu validar a resposta com a base pública da Z-SWAP. '
     'Consulte as informações oficiais em https://swap-z.com.'
 )
+# respond(): the polite answers when the paid consultation does not run.
+DAILY_LIMIT = (
+    'Por hoje, o ZION responde só com a base oficial da Z-SWAP. '
+    'A consulta ao Grok volta amanhã.'
+)
+NO_OFFICIAL_ANSWER = (
+    'Ainda não tenho uma resposta oficial pronta para isso. '
+    'Se quiser, reformule a pergunta ou fale com a equipe da Z-SWAP.'
+)
+# The token and money budgets both refuse with this reason once the UTC day
+# is spent; anything else (stale price, broken accounting) is a fault.
+DAILY_CAP_REASONS = frozenset({'daily_token_cap'})
+CACHE_ENTRIES = 256
+FILTERED_CACHE_SECONDS = 1800
+MAX_COMMUNITY_CHATS = 8
 COMMANDS = re.compile(r'^/(?:ask|summary|translate)(?:@[A-Za-z0-9_]+)?\s+', re.IGNORECASE)
 
 # Only these public concepts can be projected from a question. No unknown word,
@@ -170,6 +194,32 @@ class PilotScope:
         return f'{NOTICE_VERSION}-piloto-{revision}'
 
 
+@dataclass(frozen=True, slots=True)
+class CommunityScope:
+    """The approved community groups (ZION_XAI_COMMUNITY_CHAT_IDS).
+
+    Every human member of these groups may be offered the consultation; the
+    notice is the general one (NOTICE_VERSION), not the pilot's. Anything but a
+    short list of group ids disables the scope instead of guessing.
+    """
+    chat_ids: frozenset[int] = field(repr=False)
+
+    @classmethod
+    def from_settings(cls, settings) -> CommunityScope | None:
+        raw = tuple(getattr(settings, 'xai_community_chat_ids', ()) or ())
+        if not raw or len(raw) > MAX_COMMUNITY_CHATS:
+            return None
+        if any(not re.fullmatch(r'-[1-9][0-9]*', item) for item in raw):
+            return None
+        return cls(frozenset(int(item) for item in raw))
+
+
+def community_scope_invalid(settings) -> bool:
+    """Configured but unusable: health says so instead of silently piloting."""
+    raw = tuple(getattr(settings, 'xai_community_chat_ids', ()) or ())
+    return bool(raw) and CommunityScope.from_settings(settings) is None
+
+
 class CommunityAI:
     def __init__(self, db, settings, knowledge, store, provider, admission):
         self.db = db
@@ -178,24 +228,50 @@ class CommunityAI:
         self.store = store
         self.provider = provider
         self.admission = admission
-        self._pilot = PilotScope.from_settings(settings)
-        self.notice = PILOT_NOTICE
-        self.notice_hash = PILOT_NOTICE_HASH
-        self.notice_version = self._pilot.notice_version() if self._pilot else ''
+        self._community = CommunityScope.from_settings(settings)
+        # The community scope supersedes the private pilot: one notice at a time.
+        self._pilot = None if self._community else PilotScope.from_settings(settings)
+        if self._community is not None:
+            self.notice = NOTICE
+            self.notice_hash = NOTICE_HASH
+            self.notice_version = NOTICE_VERSION
+        else:
+            self.notice = PILOT_NOTICE
+            self.notice_hash = PILOT_NOTICE_HASH
+            self.notice_version = self._pilot.notice_version() if self._pilot else ''
+        if community_scope_invalid(settings):
+            logger.warning('Grupos da comunidade ignorados | reason=invalid_chat_ids')
         self.pending: dict[str, PendingConsent] = {}
         self._dispatch = asyncio.Lock()
+        self._cache: dict[str, tuple[float, str]] = {}
+        self._usage: dict[tuple[str, int], int] = {}
+        self.stats = {'local': 0, 'no_answer': 0, 'grok_calls': 0, 'cache_hits': 0, 'limited': 0}
+
+    @property
+    def scope(self) -> str:
+        if self._community is not None:
+            return f'community:{len(self._community.chat_ids)}'
+        return 'pilot' if self._pilot is not None else 'off'
 
     def retire_old_notices(self, now: float) -> int:
+        if self._community is not None:
+            return self.db.retire_community_ai_notices(
+                version=self.notice_version, digest=self.notice_hash, now=now,
+            )
         if self._pilot is None or self._pilot.expires_at <= now:
             return self.db.retire_community_ai_notices(version='', digest='', now=now)
         return self.db.retire_community_ai_notices(
             version=self.notice_version, digest=self.notice_hash, now=now,
         )
 
+    def _scope_open(self) -> bool:
+        if self._community is not None:
+            return True
+        return self._pilot is not None and self._pilot.expires_at > time.time()
+
     def available(self) -> bool:
         return bool(
-            self._pilot is not None
-            and self._pilot.expires_at > time.time()
+            self._scope_open()
             and self.provider is not None
             and escalation_status(self.settings, self.store) == 'active'
             and self.settings.ai_enabled
@@ -204,22 +280,150 @@ class CommunityAI:
         )
 
     def _allowed(self, message: Message) -> bool:
-        pilot = self._pilot
         author = message.from_user
-        return (
-            pilot is not None
-            and message.chat.type in {'group', 'supergroup'}
-            and message.chat.id == pilot.chat_id
-            and author is not None
-            and not author.is_bot
-            and author.id in pilot.user_ids
-            and self.available()
-        )
+        if author is None or author.is_bot or message.chat.type not in {'group', 'supergroup'}:
+            return False
+        if self._community is not None:
+            in_scope = message.chat.id in self._community.chat_ids
+        else:
+            pilot = self._pilot
+            in_scope = pilot is not None and message.chat.id == pilot.chat_id and author.id in pilot.user_ids
+        return in_scope and self.available()
 
     def _consent(self, user_id: int) -> str | None:
         return self.db.active_community_ai_consent(
             user_id=user_id, version=self.notice_version, digest=self.notice_hash,
         )
+
+    async def respond(self, message: Message) -> None:
+        """A direct question: the official base first, Grok only when it is hard.
+
+        Hard means the base has no answer, or the question asks for reasoning
+        (why, comparison, relation) that no reviewed section holds ready-made.
+        Hard questions go to Grok only where ask() would (approved group,
+        recognized topics, own words), after consent; otherwise the member gets
+        the best official answer or an honest "no official answer yet".
+        """
+        if message.from_user is None or message.from_user.is_bot:
+            return
+        question = extract_question(message)
+        small = small_talk_reply(question)
+        if small:
+            await message.reply_text(small, reply_to_message_id=message.message_id)
+            return
+        try:
+            local = local_answer(self.knowledge, question)
+        except Exception as exc:
+            logger.warning('Resposta local indisponível | error=%s', type(exc).__name__)
+            local = None
+        fallback = local.text if local is not None else None
+        # High answers stay local: curated sections, the finite lists and the
+        # investment refusal are all high by construction (local_answers.py).
+        hard = local is None or (local.confidence != HIGH and question_is_complex(question))
+        if hard and local is not None and self.economy():
+            # Past the daily target only what the base cannot answer goes out.
+            hard = False
+        if hard and self._grok_possible(message, question):
+            replied = False
+            try:
+                consent = self._consent(message.from_user.id)
+                if consent:
+                    await self._answer(message, question, consent, fallback=fallback)
+                    return
+                if fallback is not None:
+                    await message.reply_text(fallback, reply_to_message_id=message.message_id)
+                    replied = True
+                    self.stats['local'] += 1
+                await self._offer_consent(message)
+                return
+            except Exception as exc:
+                logger.warning('Consulta ao Grok não iniciada | error=%s', type(exc).__name__)
+                if replied:
+                    return
+        self.stats['local' if fallback is not None else 'no_answer'] += 1
+        await message.reply_text(
+            fallback if fallback is not None else NO_OFFICIAL_ANSWER,
+            reply_to_message_id=message.message_id,
+        )
+
+    def _grok_possible(self, message: Message, question: str) -> bool:
+        if message.forward_origin or message.external_reply or not question_topics(question):
+            return False
+        try:
+            return self._allowed(message)
+        except Exception as exc:
+            logger.warning('Escopo do Grok indisponível | error=%s', type(exc).__name__)
+            return False
+
+    # -- money: today's spend, the economy target, the per-member quota, cache --
+
+    def spend_today_micro_usd(self) -> int | None:
+        costs = getattr(self.admission, 'costs', None)
+        if costs is None:
+            return None
+        try:
+            return int(costs.totals()['providers'].get(XAI_PROVIDER, 0))
+        except Exception:
+            return None
+
+    def daily_target_micro_usd(self) -> int:
+        target = float(getattr(self.settings, 'xai_daily_target_usd', 0.5))
+        return max(1, int(round(target * 1_000_000)))
+
+    def economy(self) -> bool:
+        """Spend at or past the daily target, or unknown: fail toward saving."""
+        spent = self.spend_today_micro_usd()
+        return spent is None or spent >= self.daily_target_micro_usd()
+
+    def quota(self) -> int:
+        if self.economy():
+            return int(getattr(self.settings, 'xai_user_daily_consults_economy', 2))
+        return int(getattr(self.settings, 'xai_user_daily_consults', 5))
+
+    def _take_quota(self, user_id: int) -> bool:
+        if user_id in getattr(self.settings, 'admin_user_ids', frozenset()):
+            return True
+        day = datetime.now(timezone.utc).date().isoformat()
+        for key in [key for key in self._usage if key[0] != day]:
+            del self._usage[key]
+        used = self._usage.get((day, user_id), 0)
+        if used >= self.quota():
+            return False
+        self._usage[(day, user_id)] = used + 1
+        return True
+
+    def _cache_seconds(self) -> int:
+        hours = int(getattr(self.settings, 'xai_cache_hours', 6))
+        return max(0, min(24, hours)) * 3600
+
+    def _cache_key(self, topics: str, evidence: str) -> str:
+        material = json.dumps([topics, evidence, XAI_MODEL, self.notice_version], ensure_ascii=False)
+        return hashlib.sha256(material.encode()).hexdigest()
+
+    def _cache_get(self, key: str) -> str | None:
+        entry = self._cache.get(key)
+        if entry is None:
+            return None
+        expires, text = entry
+        if expires <= time.monotonic():
+            self._cache.pop(key, None)
+            return None
+        return text
+
+    def _cache_put(self, key: str, text: str, seconds: int) -> None:
+        if seconds <= 0:
+            return
+        now = time.monotonic()
+        if len(self._cache) >= CACHE_ENTRIES:
+            for stale in [k for k, (expires, _) in self._cache.items() if expires <= now]:
+                del self._cache[stale]
+            while len(self._cache) >= CACHE_ENTRIES:
+                self._cache.pop(next(iter(self._cache)))
+        self._cache[key] = (now + seconds, text)
+
+    def cache_entries(self) -> int:
+        now = time.monotonic()
+        return sum(1 for expires, _ in self._cache.values() if expires > now)
 
     async def ask(self, message: Message) -> None:
         if message.from_user is None or message.from_user.is_bot:
@@ -311,7 +515,8 @@ class CommunityAI:
         await query.answer('Autorização registrada.')
         await self._answer(original, extract_question(original), token)
 
-    async def _answer(self, message: Message, question: str, consent_id: str) -> None:
+    async def _answer(self, message: Message, question: str, consent_id: str,
+                      *, fallback: str | None = None) -> None:
         topics = question_topics(question)
         user_id = message.from_user.id
 
@@ -325,20 +530,35 @@ class CommunityAI:
         if topics:
             async with self._dispatch:
                 if authorized():
-                    response = await self._consult(topics, authorized)
+                    response = await self._consult(topics, authorized, user_id=user_id)
         if not authorized():
             if response != LOCAL_ONLY:
                 logger.info('Resposta da consulta retida | reason=authorization_lost')
             response = LOCAL_ONLY
+        if fallback and response == LOCAL_ONLY:
+            response = fallback
+        elif fallback and response == DAILY_LIMIT:
+            response = f'{DAILY_LIMIT}\n\n{fallback}'
         await message.reply_text(response, reply_to_message_id=message.message_id)
 
-    async def _consult(self, topics: str, authorized) -> str:
+    async def _consult(self, topics: str, authorized, *, user_id: int | None = None) -> str:
         try:
             evidence = public_prompt_evidence(KnowledgeTools(self.knowledge).call(
                 'search_approved_knowledge', {'query': topics}, agent_id=AgentId.ZION,
             ).render())
             if not evidence:
                 return LOCAL_ONLY
+            # The prompt is exactly (topics, evidence): an identical prompt
+            # within the window gets the same validated answer for free.
+            key = self._cache_key(topics, evidence)
+            cached = self._cache_get(key)
+            if cached is not None:
+                self.stats['cache_hits'] += 1
+                return cached
+            if user_id is not None and not self._take_quota(user_id):
+                self.stats['limited'] += 1
+                logger.info('Consulta ao Grok recusada | reason=member_daily_quota')
+                return DAILY_LIMIT
             messages = [
                 {'role': 'system', 'content': (
                     'Responda em português de forma curta e com base apenas no material público aprovado. '
@@ -352,6 +572,7 @@ class CommunityAI:
             max_tokens = 400
             bound = len(json.dumps(messages, ensure_ascii=False).encode()) + 256 + max_tokens
             charge = self.admission.reserve(XAI_PROVIDER, XAI_MODEL, bound)
+            self.stats['grok_calls'] += 1
             try:
                 result = await self.provider.complete(
                     messages, max_tokens=max_tokens, authorized=authorized,
@@ -360,6 +581,7 @@ class CommunityAI:
                 self.admission.settle(charge, result.input_tokens, result.output_tokens)
                 check = validate_public_response(result.text, official_context=evidence)
                 if check.allowed:
+                    self._cache_put(key, result.text, self._cache_seconds())
                     return result.text
                 fallback = None
                 if check.reason == 'overbroad_platform_fee' and 'taxas e custos' in topics.split('; '):
@@ -367,15 +589,23 @@ class CommunityAI:
                 if fallback is None:
                     fallback = public_fallback_for(check.reason, official_context=evidence, question=topics)
                 fallback = 'Resposta da base pública da Z-SWAP:\n\n' + fallback
+                filtered_seconds = min(FILTERED_CACHE_SECONDS, self._cache_seconds())
                 if validate_public_response(fallback, official_context=evidence).allowed:
                     logger.info(
                         'Resposta do Grok filtrada | reason=%s delivery=official_knowledge', check.reason,
                     )
+                    self._cache_put(key, fallback, filtered_seconds)
                     return fallback
                 logger.info('Resposta do Grok filtrada | reason=%s delivery=withheld', check.reason)
+                self._cache_put(key, REVIEW_ONLY, filtered_seconds)
                 return REVIEW_ONLY
             finally:
                 self.admission.retain_uncertain(charge)
+        except ProviderBudgetError as exc:
+            logger.warning('Consulta ao provedor encerrada | error=ProviderBudgetError reason=%s', exc)
+            if str(exc) in DAILY_CAP_REASONS:
+                self.stats['limited'] += 1
+                return DAILY_LIMIT
         except Exception as exc:
             logger.warning(
                 'Consulta ao provedor encerrada | error=%s', type(exc).__name__,

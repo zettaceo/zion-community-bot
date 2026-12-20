@@ -17,8 +17,9 @@ from telegram.ext import ChatMemberHandler
 
 from tests.helpers import make_settings
 from zion.community_ai import (
-    BUTTON, CALLBACK_PREFIX, CIRCUIT_SETTING, LOCAL_ONLY, NOTICE_HASH, NOTICE_VERSION,
-    CommunityAI, directly_addressed, public_prompt_evidence, question_topics,
+    BUTTON, CALLBACK_PREFIX, CIRCUIT_SETTING, DAILY_LIMIT, LOCAL_ONLY, NO_OFFICIAL_ANSWER, NOTICE,
+    NOTICE_HASH, NOTICE_VERSION, CommunityAI, community_scope_invalid, directly_addressed,
+    public_prompt_evidence, question_topics,
 )
 from zion.db import ZionDB
 from zion.knowledge import KnowledgeBase
@@ -503,3 +504,218 @@ class CommunityAITests(unittest.IsolatedAsyncioTestCase):
         ) as mocked:
             main()
         mocked.assert_called_once()
+
+
+GROK_TEXT = 'Resposta sintética do Grok: a taxa aparece antes de você assinar o swap.'
+HARD = '/ask Por que a taxa do swap muda?'
+HARD_OTHER_TOPICS = '/ask Por que a taxa da ponte muda entre redes?'
+NO_BASE = '/ask Como funciona a ponte entre redes?'
+BASE_ANSWER = 'A taxa aparece antes de você assinar o swap.'
+
+
+def costs(spent_micro_usd=0):
+    from zion.evaluation_budget import PRICES
+    return SimpleNamespace(totals=lambda **_: {'total': spent_micro_usd, 'providers': {'xai': spent_micro_usd},
+                                               'models': {MODEL: spent_micro_usd}},
+                           prices={MODEL: PRICES[MODEL]})
+
+
+class CommunityRespondTests(unittest.IsolatedAsyncioTestCase):
+    """respond(): the official base first, Grok only for hard questions (2026-12-20)."""
+
+    respond = CommunityAITests.respond
+    new_app = CommunityAITests.new_app
+    seed_pilot_consent = CommunityAITests.seed_pilot_consent
+
+    def setUp(self):
+        CommunityAITests.setUp(self)
+        (self.settings.knowledge_dir / 'orders.md').write_text(
+            '# Quanto custa entrar na whitelist\n'
+            'Nada. A inscrição na whitelist não tem custo e não faz transação.\n', encoding='utf-8',
+        )
+        self.knowledge = KnowledgeBase(self.settings.knowledge_dir)
+        self.response_payload = answer(GROK_TEXT)
+        self.paid = SimpleNamespace(reserve=lambda *_: 'fixed', settle=lambda *_: None,
+                                    retain_uncertain=lambda *_: None, costs=costs(0))
+        self.admission = self.paid
+        self.app = self.new_app()
+
+    def posts(self):
+        return [request for request in self.requests if request.method == 'POST']
+
+    async def ask(self, text, *, who=AUTHOR, chat=CHAT, mid=10, prompt=None):
+        with patch.object(Message, 'reply_text', new_callable=AsyncMock, return_value=prompt) as reply:
+            await self.app.respond(msg(chat=chat, who=who, text=text, mid=mid))
+        return [call.args[0] for call in reply.call_args_list], reply
+
+    async def test_question_the_base_answers_never_reaches_grok(self):
+        self.seed_pilot_consent()
+        replies, _ = await self.ask('/ask quanto custa entrar na whitelist?')
+        self.assertEqual(replies, ['Nada. A inscrição na whitelist não tem custo e não faz transação.'])
+        self.assertEqual(self.requests, [])
+        self.assertEqual(self.app.stats['local'], 1)
+
+    async def test_hard_question_goes_to_grok_once_and_the_cache_serves_the_next_member(self):
+        self.seed_pilot_consent()
+        self.seed_pilot_consent('participant', user_id=PARTICIPANT.id)
+        replies, reply = await self.ask(HARD)
+        self.assertEqual(replies, [GROK_TEXT])
+        self.assertEqual(reply.call_args.kwargs, {'reply_to_message_id': 10})
+        self.assertEqual(len(self.posts()), 1)
+        replies, _ = await self.ask('/ask E por que a taxa do swap muda tanto?', who=PARTICIPANT, mid=12)
+        self.assertEqual(replies, [GROK_TEXT])
+        self.assertEqual(len(self.posts()), 1)
+        self.assertEqual((self.app.stats['grok_calls'], self.app.stats['cache_hits']), (1, 1))
+        self.assertEqual(self.app.cache_entries(), 1)
+        # Cache off: the same prompt is paid again.
+        self.app = self.new_app(xai_cache_hours=0)
+        await self.ask(HARD, mid=14)
+        await self.ask(HARD, mid=15)
+        self.assertEqual(len(self.posts()), 3)
+
+    async def test_cached_answers_carry_nobody_and_a_new_base_asks_again(self):
+        self.seed_pilot_consent()
+        await self.ask(HARD)
+        [(key, (_, text))] = self.app._cache.items()
+        self.assertRegex(key, r'^[0-9a-f]{64}$')
+        self.assertEqual(text, GROK_TEXT)
+        for private in (str(AUTHOR.id), str(CHAT.id), AUTHOR.first_name, 'muda?', HARD):
+            with self.subTest(private=private):
+                self.assertNotIn(private, repr(self.app._cache))
+        # The quota counter is the only per-person state: in memory, for today (UTC).
+        self.assertEqual(self.app._usage, {(datetime.now(timezone.utc).date().isoformat(), AUTHOR.id): 1})
+        # /reloadkb with new public material changes what Grok would see.
+        (self.settings.knowledge_dir / 'official.md').write_text(
+            '# Taxas de swap\nA taxa aparece antes de você assinar o swap e muda com a rede.\n',
+            encoding='utf-8',
+        )
+        self.knowledge.reload()
+        await self.ask(HARD, mid=12)
+        self.assertEqual(len(self.posts()), 2)
+
+    async def test_hard_question_without_consent_gets_the_base_answer_then_the_offer(self):
+        prompt = msg(who=BOT, text='synthetic notice', mid=11)
+        replies, reply = await self.ask(HARD, prompt=prompt)
+        self.assertEqual(replies, [BASE_ANSWER, self.app.notice])
+        button = reply.call_args.kwargs['reply_markup'].inline_keyboard[0][0]
+        self.assertEqual(button.text, BUTTON)
+        self.assertEqual(self.requests, [])
+
+    async def test_outside_the_approved_scope_hard_questions_stay_local(self):
+        self.seed_pilot_consent()
+        elsewhere = Chat(-100009, Chat.SUPERGROUP)
+        replies, _ = await self.ask(HARD, chat=elsewhere)
+        self.assertEqual(replies, [BASE_ANSWER])
+        replies, _ = await self.ask(NO_BASE, chat=elsewhere)
+        self.assertEqual(replies, [NO_OFFICIAL_ANSWER])
+        replies, _ = await self.ask(NO_BASE, who=OTHER)  # not a pilot participant
+        self.assertEqual(replies, [NO_OFFICIAL_ANSWER])
+        self.assertEqual(self.requests, [])
+        self.assertEqual(self.app.stats['no_answer'], 2)
+
+    async def test_member_quota_limits_paid_calls_but_admins_are_exempt(self):
+        self.app = self.new_app(xai_user_daily_consults=1)
+        self.seed_pilot_consent()
+        self.assertEqual((await self.ask(HARD))[0], [GROK_TEXT])
+        replies, _ = await self.ask(HARD_OTHER_TOPICS, mid=12)
+        self.assertEqual(replies, [f'{DAILY_LIMIT}\n\n{BASE_ANSWER}'])
+        self.assertEqual(len(self.posts()), 1)
+        # A cached prompt costs nothing, so it is still served.
+        self.assertEqual((await self.ask(HARD, mid=13))[0], [GROK_TEXT])
+        self.app = self.new_app(xai_user_daily_consults=1, admin_user_ids=frozenset({AUTHOR.id}))
+        self.seed_pilot_consent('admin')
+        await self.ask(HARD, mid=14)
+        await self.ask(HARD_OTHER_TOPICS, mid=15)
+        self.assertEqual(len(self.posts()), 3)
+
+    async def test_past_the_daily_target_only_unanswerable_questions_go_out(self):
+        self.seed_pilot_consent()
+        self.admission = SimpleNamespace(**{**vars(self.paid), 'costs': costs(600_000)})
+        self.app = self.new_app()
+        self.assertTrue(self.app.economy())
+        self.assertEqual(self.app.quota(), 2)
+        self.assertEqual((await self.ask(HARD))[0], [BASE_ANSWER])
+        self.assertEqual(self.requests, [])
+        self.admission = SimpleNamespace(**{**vars(self.paid), 'costs': costs(499_999)})
+        self.app = self.new_app()
+        self.assertFalse(self.app.economy())
+        self.assertEqual(self.app.quota(), 5)
+        self.assertEqual((await self.ask(HARD))[0], [GROK_TEXT])
+        # Unknown spend counts as past the target.
+        broken = SimpleNamespace(totals=lambda **_: (_ for _ in ()).throw(RuntimeError('ledger')))
+        self.admission = SimpleNamespace(**{**vars(self.paid), 'costs': broken})
+        self.assertTrue(self.new_app().economy())
+
+    async def test_daily_cap_answers_politely_with_the_base(self):
+        from zion.provider_budget import ProviderBudgetError
+
+        def refuse(reason):
+            def reserve(*_):
+                raise ProviderBudgetError(reason)
+            return SimpleNamespace(**{**vars(self.paid), 'reserve': reserve})
+
+        self.seed_pilot_consent()
+        self.admission = refuse('daily_token_cap')
+        self.app = self.new_app()
+        self.assertEqual((await self.ask(HARD))[0], [f'{DAILY_LIMIT}\n\n{BASE_ANSWER}'])
+        self.assertEqual(self.app.stats['limited'], 1)
+        self.admission = refuse('price_missing_or_stale')
+        self.app = self.new_app()
+        self.assertEqual((await self.ask(HARD))[0], [BASE_ANSWER])
+        self.assertEqual(self.posts(), [])
+
+    async def test_small_talk_and_advice_never_reach_grok(self):
+        self.seed_pilot_consent()
+        self.assertEqual((await self.ask('@zionbot obrigado!'))[0], ['Por nada! Se precisar, estou por aqui.'])
+        # Hard-looking and with public evidence for its topics: still never sent.
+        replies, _ = await self.ask('/ask por que devo comprar zetta agora se a taxa do swap muda?')
+        self.assertEqual(len(replies), 1)
+        self.assertIn('Não faço recomendação', replies[0])
+        self.assertEqual(self.requests, [])
+
+    async def test_community_scope_offers_the_general_notice_to_every_member(self):
+        self.app = self.new_app(xai_community_chat_ids=(str(CHAT.id),))
+        self.assertEqual(self.app.scope, 'community:1')
+        self.assertEqual((self.app.notice, self.app.notice_hash, self.app.notice_version),
+                         (NOTICE, NOTICE_HASH, NOTICE_VERSION))
+        prompt = msg(who=BOT, text='synthetic notice', mid=11)
+        replies, _ = await self.ask(HARD, who=OTHER, prompt=prompt)
+        self.assertEqual(replies, [BASE_ANSWER, NOTICE])
+        replies, _ = await self.ask(HARD, who=OTHER, chat=Chat(-100009, Chat.SUPERGROUP), prompt=prompt)
+        self.assertEqual(replies, [BASE_ANSWER])
+        self.db.accept_community_ai(consent_id='general', user_id=OTHER.id, version=NOTICE_VERSION,
+                                    digest=NOTICE_HASH, now=time.time())
+        self.assertEqual((await self.ask(HARD, who=OTHER, mid=12))[0], [GROK_TEXT])
+        self.assertEqual(len(self.posts()), 1)
+
+    async def test_community_scope_retires_pilot_proof_and_bad_ids_fail_closed(self):
+        self.seed_pilot_consent()
+        community = self.new_app(xai_community_chat_ids=(str(CHAT.id), '-100009'))
+        self.assertEqual(community.retire_old_notices(time.time()), 1)
+        self.assertIsNone(community._consent(AUTHOR.id))
+        for ids in (('100001',), ('-100001', 'grupo'), tuple(f'-10000{n}' for n in range(1, 10))):
+            with self.subTest(ids=ids):
+                settings = replace(self.settings, xai_community_chat_ids=ids)
+                self.assertTrue(community_scope_invalid(settings))
+                self.assertEqual(self.new_app(xai_community_chat_ids=ids).scope, 'pilot')
+        self.assertFalse(community_scope_invalid(self.settings))
+
+    def test_spend_signals_reach_admin_health(self):
+        from zion.telegram_app import community_spend_issues
+
+        def issues(spent, **changes):
+            self.admission = SimpleNamespace(**{**vars(self.paid), 'costs': costs(spent)})
+            settings = replace(self.settings, **{
+                'xai_community_chat_ids': (str(CHAT.id),), 'ai_daily_usd_cap': 2.6,
+                'ai_daily_token_budget': 1_600_000, **changes})
+            app = CommunityAI(self.db, settings, self.knowledge, self.store, self.provider, self.admission)
+            return community_spend_issues(settings, app)
+
+        self.assertEqual(issues(100_000), [])
+        self.assertEqual(issues(2_080_000), ['community_xai_spend_80pct'])
+        self.assertEqual(issues(2_600_000), ['community_xai_budget_exhausted'])
+        self.assertEqual(issues(0, ai_daily_token_budget=50_000), ['community_xai_token_cap_below_target'])
+        self.assertEqual(issues(0, ai_daily_token_budget=0), [])
+        self.assertEqual(issues(0, xai_community_chat_ids=('oops',)), ['community_xai_scope_invalid'])
+        # The pilot keeps its own, smaller signals.
+        self.assertEqual(community_spend_issues(self.settings, self.app), [])

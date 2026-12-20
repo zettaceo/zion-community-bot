@@ -12,17 +12,17 @@ Não. A classificação por IA é observe-only por padrão e não recebe autorid
 
 No. AI classification is observe-only by default and has no direct authority to delete, mute or ban. Automatic punitive actions require deterministic rules, and ambiguous cases should be reviewed by authorized humans.
 
-# O que acontece se a Mistral ficar fora do ar? / What if Mistral is unavailable?
+# O que acontece se a IA ficar fora do ar? / What if the AI is unavailable?
 
-O Guardian determinístico continua funcionando mesmo quando a camada de IA está indisponível. Falhas consecutivas da Mistral podem abrir um circuit breaker temporário para interromper novas chamadas ao provedor sem desligar a moderação determinística.
+O Guardian determinístico continua funcionando mesmo quando a consulta opcional ao Grok está indisponível. O ZION continua respondendo com a base oficial da Z-SWAP, e uma proteção automática pode pausar a consulta ao Grok sem desligar a moderação.
 
-The deterministic Guardian remains operational when the AI layer is unavailable. Consecutive Mistral failures can open a temporary circuit breaker that pauses provider calls without disabling deterministic moderation.
+The deterministic Guardian keeps working when the optional Grok consultation is unavailable. ZION keeps answering from the official Z-SWAP knowledge, and an automatic protection can pause the Grok consultation without turning moderation off.
 
 # Quais dados são armazenados? / What data is stored?
 
-Mensagens comuns não são armazenadas integralmente. ZION mantém metadados operacionais necessários para moderação, auditoria e estado. Perguntas dirigidas ao ZION, com ou sem /ask, podem ser enviadas de forma sanitizada à Mistral. Quando não há correspondência oficial, elas podem ser mantidas como lacunas sanitizadas por retenção limitada. Perguntas enviadas explicitamente a um AMA são mantidas temporariamente para organizar a sessão e depois são removidas conforme a retenção configurada.
+Mensagens comuns não são armazenadas integralmente. ZION mantém metadados operacionais necessários para moderação, auditoria e estado. O ZION responde com a base oficial da Z-SWAP. Numa pergunta direta que a base não resolve, ele pode oferecer uma consulta opcional ao Grok: ela só acontece se você autorizar, e envia os temas reconhecidos na pergunta ao fornecedor nos Estados Unidos para gerar a resposta. Os detalhes estão na Política de Privacidade, em swap-z.com/privacidade. Quando não há correspondência oficial, elas podem ser mantidas como lacunas sanitizadas por retenção limitada. Perguntas enviadas explicitamente a um AMA são mantidas temporariamente para organizar a sessão e depois são removidas conforme a retenção configurada.
 
-Ordinary message bodies are not stored in full. ZION keeps operational metadata needed for moderation, audit and state. Questions addressed to ZION, with or without /ask, may be sent to Mistral after sanitization. When no official knowledge matches, they may be retained as sanitized knowledge gaps for a limited period. Questions explicitly submitted to an AMA are retained temporarily to organize the session and later removed according to configured retention.
+Ordinary message bodies are not stored in full. ZION keeps operational metadata needed for moderation, audit and state. ZION answers from the official Z-SWAP knowledge. For a direct question the knowledge does not resolve, it may offer an optional Grok consultation: it only happens with your authorization and sends the recognized topics of the question to the provider in the United States to generate the answer. The details are in the Privacy Policy at swap-z.com/privacidade. When no official knowledge matches, they may be retained as sanitized knowledge gaps for a limited period. Questions explicitly submitted to an AMA are retained temporarily to organize the session and later removed according to configured retention.
 
 # Como denunciar uma mensagem? / How do I report a message?
 

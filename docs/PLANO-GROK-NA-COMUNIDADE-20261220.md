@@ -1,7 +1,7 @@
 # PLANO — O Grok no ZION da comunidade, com teto de gasto, e os bots prontos nos dois grupos
 
-**Status: 🟡 plano (20/12/2026).** Nada muda no ar antes do código, dos testes, da release e do OK do dono para o deploy
-("pode fazer o deploy", com a confirmação da rede). Branch `feat/grok-comunidade-20261220`, a partir da `zion-v1.1-dev`
+**Status: 🟢 código pronto e testado no branch local (20/12/2026), sem push; 🔴 no ar nada mudou.** Faltam os passos do
+dono (§7), a release e o OK para o deploy ("pode fazer o deploy", com a confirmação da rede). O que foi feito está no §11. Branch `feat/grok-comunidade-20261220`, a partir da `zion-v1.1-dev`
 `c456643`, que tem a mesma árvore da produção `9c234ef` (`5d1c2da6`).
 
 ## 1. O pedido
@@ -190,3 +190,43 @@ Ligar o Grok (`ZION_XAI_ESCALATION=true`) é o último passo, depois do ensaio.
 - O Mistral continua desligado e o Kimi aposentado.
 - O ZION da plataforma (`swap-z.com`) usa a xAI pelo repositório da Z-SWAP, com regras próprias.
 - As respostas do Grok em outras línguas além do português.
+
+## 11. O que foi feito (20/12/2026)
+
+Em 20/12, no chat, o dono aprovou o código e pediu mais:
+
+> "sim pode fazer e faz um jeiito de bot ter mais inteligencia para responder coisas sobre o projeto e OA cara so deve
+> ser chamada em questoes dificies para o bot e pode fazer tudo que vc sugeriu acima"
+
+Tudo no branch `feat/grok-comunidade-20261220`, sem push, sem deploy e sem tocar na produção.
+
+- **A base responde primeiro** (`zion/local_answers.py`, novo). Saudações, a recusa fixa de conselho de investimento, as
+  listas canônicas, 27 tipos de pergunta ligados às seções curadas da base e uma busca com nota mínima. As frases escritas
+  para o próprio bot ("ZION não deve…", "Não publicar…") saem da resposta, e cada resposta passa pelo filtro público.
+  No roteiro das 25 perguntas comuns, a base responde **22** (antes, 2); sem resposta ficam *"como funciona o early
+  access?"*, *"o que é o token ZETTA?"* e *"como conectar minha carteira?"*. Com a IA desligada, o caminho do
+  `AIService` usa a mesma base e deixou de responder *"Ainda não consigo responder por IA…"*.
+- **O Grok só nas perguntas difíceis** (`CommunityAI.respond`). Vai ao Grok a pergunta que a base não responde, ou a
+  difícil (pede o porquê, uma comparação ou a relação entre temas) que a base só responde em parte. A resposta de
+  confiança alta nunca sai. Sem aceite, a pessoa recebe a resposta parcial da base e depois o aviso.
+- **A base da whitelist e do BIFRÖST** (§5.4): `knowledge/whitelist-bifrost.md`, 18 seções tiradas dos textos públicos
+  (as Regras do BIFRÖST v1.1, a cláusula 16 dos Termos, as páginas da whitelist e da área do membro), com um portão: o
+  arquivo só entra na busca quando a pergunta fala do assunto, para não atrapalhar as outras respostas.
+- **Correções na base:** o endereço do produto era `swap-z.app` e passou a `swap-z.com`; os textos que ainda diziam que o
+  Mistral responde passaram a descrever a base oficial e a consulta opcional ao Grok.
+- **A comunidade** (§5.1): `ZION_XAI_COMMUNITY_CHAT_IDS`, de 1 a 8 grupos; lista inválida fica no piloto, com aviso.
+- **O gasto** (§5.2, §5.3): a meta `ZION_XAI_DAILY_TARGET_USD=0.50`, a cota de 5 e de 2 por pessoa
+  (`ZION_XAI_USER_DAILY_CONSULTS`, `ZION_XAI_USER_DAILY_CONSULTS_ECONOMY`), a resposta guardada por 6 horas
+  (`ZION_XAI_CACHE_HOURS`) e a frase educada no lugar do erro. Os tetos de US$ 2,60 e 1,6 milhão de tokens são
+  configuração do lançamento (`.env.example`); os padrões do código não mudaram.
+- **O painel e a saúde** (§5.5): o escopo, o gasto do dia contra a meta e o teto, o modo econômico, a resposta guardada e
+  os contadores; os avisos de 80%, teto esgotado, gasto ilegível, teto de tokens abaixo da meta e lista de grupos
+  inválida.
+- **Testes:** `scripts/validate.sh` OK, com a suíte inteira (1.221 testes) e a busca de segredos; 0 `__pycache__`. Quinze quebras propositais (sem cota, sem resposta
+  guardada, fora do escopo, sem meta, sem a frase educada, Grok com a base respondendo, conselho de investimento ao Grok,
+  grupos inválidos aceitos, frases internas lidas ao membro, resposta sem o filtro, base da whitelist sem portão, IA
+  desligada pedindo desculpas, alerta de gasto desligado, resposta guardada com a conta da pessoa, resposta guardada
+  sobrevivendo a uma base nova): todas reprovaram um teste.
+- **Sem mudança:** o aviso, o botão, a versão `1.0-2026-12-08`, o envio só de temas (§5.6 continua uma decisão do dono
+  para depois do lançamento) e as travas da xAI.
+- **Atenção ao preço:** o `grok-4.3` gravado vale até 21/01/2027. Antes disso, reconferir na página oficial e publicar.
