@@ -24,9 +24,7 @@ If a user appears to publish a wallet secret, ZION may remove the message to red
 
 # ZION AI
 
-The AI provider selected for ZION is Mistral AI.
-
-Mistral is used for support, question answering, classification, summarization and other intelligence features.
+ZION answers from the approved official Z-SWAP knowledge. For a direct question that knowledge does not resolve, ZION may offer an optional consultation to Grok (xAI). It only happens after the member's explicit authorization, and it sends the recognized topics of the question.
 
 AI-based moderation is observe-only by default. It can flag or create an incident for review, but it does not independently delete, mute or ban users.
 

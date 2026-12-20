@@ -123,6 +123,21 @@ def _agent_id_or_none(agent_id: AgentId | str) -> AgentId | None:
 
 # Members write the product name every way; "zswap" found nothing before
 # 2026-11-02. Normalising (not expanding) keeps ranking identical for "Z-SWAP".
+# Sources about one subject only. Their chunks join a search only when the
+# query names that subject: the dense whitelist FAQ (2026-12-20) otherwise
+# pushed general sections out of unrelated contexts ("me passe IP ...",
+# "n consigo conecta carteira", "pass de fundador"). Matched on the raw query
+# tokens, before aliases, so an alias cannot open the gate by itself.
+SUBJECT_GATED_SOURCES: dict[str, frozenset[str]] = {
+    "whitelist-bifrost.md": frozenset({
+        "whitelist", "bifrost", "inscricao", "inscricoes", "inscrever", "inscrevi", "inscrito",
+        "inscrita", "cadastro", "cadastrei", "panteao", "membro", "convite", "grupo", "confirmacao",
+        "confirmar", "confirmei", "email", "e-mail", "emails", "e-mails", "link", "links", "telegram",
+        "venda", "mint", "indicar", "indicacao", "apagar", "lancamento", "lanca", "lancar",
+        "recusado", "recusada", "recusou", "early", "lista",
+    }),
+}
+
 _NAME_VARIANTS = {"ox": "0x", "zerox": "0x", "zswap": "z-swap", "swapz": "z-swap", "swap-z": "z-swap", "zetaswap": "z-swap"}
 
 
@@ -506,6 +521,16 @@ class KnowledgeBase:
         *,
         agent_id: AgentId | str = AgentId.ZION,
     ) -> list[KnowledgeChunk]:
+        return [chunk for _, chunk in self.scored_search(query, limit, agent_id=agent_id)]
+
+    def scored_search(
+        self,
+        query: str,
+        limit: int = 4,
+        *,
+        agent_id: AgentId | str = AgentId.ZION,
+    ) -> list[tuple[float, KnowledgeChunk]]:
+        """Same ranking as search(), with the score (zion/local_answers.py)."""
         selected_agent = _agent_id_or_none(agent_id)
         if selected_agent is None:
             return []
@@ -515,10 +540,14 @@ class KnowledgeBase:
 
         requested_tiers = _mentioned_tiers(query)
         requested_topics = _mentioned_topics(query)
+        named = _base_tokens(query)
 
         scored: list[tuple[float, KnowledgeChunk]] = []
         for chunk in self.chunks:
             if not chunk.authority.allows(selected_agent):
+                continue
+            gate = SUBJECT_GATED_SOURCES.get(chunk.source)
+            if gate is not None and not gate & named:
                 continue
             heading_tiers = _mentioned_tiers(chunk.heading)
             heading_topics = _mentioned_topics(chunk.heading)
@@ -563,7 +592,7 @@ class KnowledgeBase:
             scored.append((score, chunk))
 
         scored.sort(key=lambda item: item[0], reverse=True)
-        return [chunk for _, chunk in scored[: max(1, limit)]]
+        return scored[: max(1, limit)]
 
     def canonical_finite_answer(
         self,

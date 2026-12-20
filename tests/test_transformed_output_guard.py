@@ -67,11 +67,13 @@ class TransformedOutputGuardTests(unittest.TestCase):
         self.assertEqual(self.run_both(text), (text, text))
 
     def test_official_hosts_from_public_knowledge_pass_and_lookalikes_do_not(self):
-        # knowledge/z-swap.md publishes swap-z.app and zettaword.global.
-        for text in ('Open swap-z.app to try it.', 'The ecosystem lives at zettaword.global.'):
+        # knowledge/z-swap.md publishes swap-z.com and zettaword.global
+        # (swap-z.app until 2026-12-20: never the site's address, now a lookalike).
+        for text in ('Open swap-z.com to try it.', 'The ecosystem lives at zettaword.global.'):
             with self.subTest(text=text):
                 self.assertEqual(self.run_both(text), (text, text))
-        for text in ('Open swap-z-app.xyz to try it.', 'Claim at zettaword-airdrop.global.'):
+        for text in ('Open swap-z-app.xyz to try it.', 'Claim at zettaword-airdrop.global.',
+                     'Open swap-z.app to try it.'):
             with self.subTest(text=text):
                 self.assertEqual(self.run_both(text), (TRANSFORMED_SCAM_NOTICE,) * 2)
 

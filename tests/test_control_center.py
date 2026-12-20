@@ -86,6 +86,22 @@ class ControlCenterTests(unittest.TestCase):
         self.assertIn("Tokens today UTC:", text)
         self.assertNotIn(str(self.runtime.settings.mistral_secret_path), text)
 
+    def test_ai_panel_shows_where_grok_runs_and_what_it_spent(self):
+        main = self.update()
+        asyncio.run(send_control_center(main, self.context))
+        nonce = next(iter(self.runtime.control_center_sessions))
+        update = self.update(data=f"zc1:{nonce}:ai")
+        asyncio.run(control_center_callback(update, self.context))
+        text = update.callback_query.edits[0][0]
+        self.assertIn("Scope: off", text)
+        # No admission without an approved escalation: the spend is unknown, so
+        # the panel says so and the quota already follows the economy value.
+        self.assertIn("Grok spend today UTC: UNAVAILABLE", text)
+        self.assertIn("Economy mode: ON (Grok per member/day: 2)", text)
+        self.assertIn("Answer cache: 0 entries, 0 hits", text)
+        self.assertIn("Since start: 0 official answers, 0 without one, 0 Grok calls, 0 limited", text)
+        self.assertIn("Official base first; Grok only for hard questions", text)
+
     def test_provider_ledger_failure_shows_unavailable_not_zero(self):
         from zion.provider_budget import ProviderTokenBudget
         self.runtime.db.set_setting(ProviderTokenBudget.KEY, '{broken')
