@@ -28,7 +28,7 @@ import re
 import unicodedata
 from dataclasses import dataclass
 
-from . import idioma
+from . import idioma, regras
 from .agents import AgentId
 from .knowledge import GUIDANCE_SECTIONS, SUBJECT_GATED_SOURCES
 from .logging_safe import contains_high_confidence_credential
@@ -915,11 +915,13 @@ def _intent_matches(name: str, pattern: re.Pattern[str], folded: str, language: 
 
 
 def local_answer(knowledge, question: str, *, agent_id: AgentId | str = AgentId.ZION,
-                 language: str | None = None) -> LocalAnswer | None:
+                 language: str | None = None, group: str | None = None) -> LocalAnswer | None:
     """The best approved answer the bot can give for free, or None.
 
     ``language`` is the reply language when the caller already knows it (the
     member's Telegram app, a triage); otherwise the question decides.
+    ``group`` (regras.grupo_do_chat) is where the question was asked; with
+    it, "quais são as regras?" gets that group's rules (2026-12-21).
     """
     try:
         agent = agent_id if isinstance(agent_id, AgentId) else AgentId(str(agent_id).strip().lower())
@@ -933,6 +935,11 @@ def local_answer(knowledge, question: str, *, agent_id: AgentId | str = AgentId.
         return LocalAnswer(advice_refusal(lang), HIGH, 'refusal', language=lang)
     if asks_about_token(question):
         return LocalAnswer(token_scope_reply(lang), HIGH, 'scope:token', language=lang)
+    rules_request = regras.pergunta_sobre_regras(question) if group is not None else None
+    if rules_request is not None:
+        rules_language = rules_request.idioma or lang
+        return LocalAnswer(regras.resposta_de_regras(rules_request, group, rules_language), HIGH,
+                           f'rules:{rules_request.alvo}', language=rules_language)
 
     canonical = knowledge.canonical_finite_answer(question, agent_id=agent, language=lang) \
         if lang != 'pt' else knowledge.canonical_finite_answer(question, agent_id=agent)

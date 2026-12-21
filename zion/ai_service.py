@@ -30,7 +30,7 @@ from .models import (
 )
 from .secret_store import SecretStore
 from .router import _fold
-from . import idioma
+from . import idioma, regras
 from .local_answers import asks_about_token, local_answer, token_scope_reply
 
 # A reviewed section read out without any model (zion/local_answers.py). Kept
@@ -736,6 +736,32 @@ class AIService:
                     "para indicar nessa integração. Não posso fornecer endpoints "
                     "internos. Qual caso de uso você quer implementar no seu bot?"
                 ),
+                model="zion-local",
+            )
+
+        rules_request = regras.pergunta_sobre_regras(question)
+        if rules_request is not None:
+            # "quais são as regras?" gets the rules of the chat's group, fixed
+            # text in the member's language and never a model call (the
+            # owner, 2026-12-21).
+            self._record_ai_event(
+                chat_id=chat_id,
+                user_id=user_id,
+                purpose="support_answer",
+                model="zion-local",
+                success=True,
+                input_hash=self._hash_text(sanitize_for_ai(question)),
+                metadata={
+                    "knowledge_hits": 0,
+                    "provider_called": False,
+                    "agent_id": selected_agent.value,
+                    "local_template": "group_rules",
+                },
+            )
+            return AIAnswer(
+                text=regras.resposta_de_regras(
+                    rules_request, regras.grupo_do_chat(chat_id),
+                    idioma.idioma_suportado(reply_language) or idioma.idioma_da_resposta(question)),
                 model="zion-local",
             )
 
