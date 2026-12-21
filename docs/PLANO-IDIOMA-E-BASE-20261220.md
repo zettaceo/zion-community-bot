@@ -1,7 +1,8 @@
 # PLANO — O ZION responde no idioma da pergunta, com a base só da Z-SWAP e do Early Access
 
-**Status: 🟢 código pronto e testado (21/12/2026), no branch local `feat/idioma-e-base-20261220`, sem push; 🔴 no ar
-nada muda até o OK do deploy.** O que foi feito está no §7. O branch sai da `zion-v1.1-dev` `966c1b4`, que tem a mesma árvore da produção `2d66acf` (`c729f3e1`).
+**Status: 🟢 no ar desde 21/12/2026 08:37 UTC, no `11590c7` (PRs #100 e #101); a volta atrás é o `2d66acf`.** O que
+foi feito está no §7. O branch saiu da `zion-v1.1-dev` `966c1b4`, que tinha a mesma árvore da produção `2d66acf`
+(`c729f3e1`).
 
 ## 1. O pedido
 

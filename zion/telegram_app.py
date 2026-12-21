@@ -44,7 +44,7 @@ from .agent_workflows import (
     triage_support,
 )
 from .ai_service import AIService, sanitize_for_ai
-from . import idioma, partnership_lead
+from . import idioma, partnership_lead, regras
 from .response_guard import HANDOFF_CAPABILITY, HANDOFF_DONE_CAPABILITY, offers_human_handoff
 from .triage import SCAM_OUTREACH, decide_action
 from .provider_secrets import ProviderSecretStore
@@ -837,9 +837,11 @@ def natural_conversation_question(
 
 
 # The two community groups the bot serves (the owner, 2026-12-20): the Z-SWAP
-# group and BIFRÖST, the private group of the Early Access. Only the "what is
-# this group?" reply tells them apart; nothing else depends on these numbers.
-EARLY_ACCESS_GROUP_IDS = frozenset({-1006097564034})
+# group and BIFRÖST, the private group of the Early Access. The numbers live
+# in zion/regras.py; the "what is this group?" reply and the group rules
+# (/rules and "quais são as regras?", 2026-12-21) are the only things that
+# tell the two groups apart.
+EARLY_ACCESS_GROUP_IDS = regras.EARLY_ACCESS_GROUP_IDS
 _COMMUNITY_HELP_I18N = re.compile(
     r"\b(?:what is this group|what'?s this group(?: about)?|what group is this|what is this chat|"
     r"where am i|what do (?:we|people) do here|how does (?:this|the) community work|"
@@ -872,6 +874,13 @@ _COMMUNITY_HELP_TEXT = {
 
 def _community_help_reply(question: str, chat_id: int | None = None,
                           language_code: str | None = None) -> str | None:
+    # "quais são as regras?" gets the rules of this chat's group, fixed text
+    # in the member's language (the owner, 2026-12-21).
+    rules_request = regras.pergunta_sobre_regras(question)
+    if rules_request is not None:
+        return regras.resposta_de_regras(
+            rules_request, regras.grupo_do_chat(chat_id),
+            idioma.idioma_da_resposta(question, language_code))
     folded = _fold_conversation_text(question)
     portuguese = re.search(
         r"\b(?:que grupo e esse|do que se trata (?:esse|este) grupo|"
@@ -3592,30 +3601,21 @@ async def rules_command(
     if not update.effective_message:
         return
 
+    # The rules of this chat's group (the owner, 2026-12-21): the approved
+    # text of the Z-SWAP group, the published rules of BIFRÖST, or the Z-SWAP
+    # group's with a pointer to BIFRÖST's in private. "/rules en" (pt, en, es
+    # or zh) picks the language; otherwise the member's Telegram app decides,
+    # and Portuguese when the app says nothing.
+    chat = update.effective_chat
+    args = [str(arg).strip().casefold() for arg in (getattr(context, "args", None) or [])]
+    requested = args[0] if args and args[0] in idioma.IDIOMAS else None
+    language = requested or idioma.idioma_da_resposta(
+        "", getattr(update.effective_user, "language_code", None))
     await update.effective_message.reply_text(
-        "⚡ Z-SWAP COMMUNITY RULES\n\n"
-        "PT-BR\n"
-        "1. Respeite os membros da comunidade.\n"
-        "2. Sem spam ou flood, inclusive flood sustentado.\n"
-        "3. Linguagem proibida, insultos dirigidos, ameaças e slurs podem "
-        "ser removidos por regra determinística.\n"
-        "4. Sem golpes, phishing ou impersonação.\n"
-        "5. Links dependem da política vigente.\n"
-        "6. Nunca envie seed phrase, chave privada ou credenciais.\n"
-        "7. Administradores nunca pedirão sua seed phrase.\n"
-        "8. Críticas, dúvidas e discordâncias são permitidas.\n"
-        "9. As regras objetivas de conduta valem também para operadores e "
-        "administradores; privilégio de comando não é isenção de conduta.\n"
-        "10. Casos ambíguos não são punidos automaticamente pela IA.\n\n"
-        "EN\n"
-        "Be respectful. No spam or sustained flooding. Deterministic rules "
-        "may remove prohibited language, directed abuse, threats and slurs. "
-        "Links follow the active policy. Never share wallet secrets or "
-        "credentials. Objective conduct rules also apply to operators/admins. "
-        "Criticism and disagreement are allowed. Ambiguous moderation "
-        "decisions are not delegated to AI.\n\n"
-        "AI may interpret or flag; irreversible automatic moderation "
-        "requires deterministic policy."
+        regras.texto_das_regras(
+            regras.grupo_do_chat(getattr(chat, "id", None), getattr(chat, "type", None)),
+            language,
+        )
     )
 
 
@@ -9164,6 +9164,7 @@ def build_application(settings: Settings | None = None) -> Application:
         "diagnostics": diagnostics_command,
         "guardian": guardian_command,
         "rules": rules_command,
+        "regras": rules_command,
         "privacy": privacy_command,
         "id": id_command,
         "ask": ask_command,
