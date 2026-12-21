@@ -1,7 +1,8 @@
 # PLANO — O Grok no ZION da comunidade, com teto de gasto, e os bots prontos nos dois grupos
 
-**Status: 🟢 código pronto e testado no branch local (20/12/2026), sem push; 🔴 no ar nada mudou.** Faltam os passos do
-dono (§7), a release e o OK para o deploy ("pode fazer o deploy", com a confirmação da rede). O que foi feito está no §11. Branch `feat/grok-comunidade-20261220`, a partir da `zion-v1.1-dev`
+**Status: 🟢 no ar desde 20/12/2026, 18:46 UTC (`2d66acf`, PRs #98 e #99), com o Grok desligado.** Ligar o Grok depende
+dos passos do dono (§7) e de um OK próprio. O que foi feito está no §11. Depois, a resposta no idioma da pergunta e o
+bloqueio do token vieram no `PLANO-IDIOMA-E-BASE-20261220.md`. Branch `feat/grok-comunidade-20261220`, a partir da `zion-v1.1-dev`
 `c456643`, que tem a mesma árvore da produção `9c234ef` (`5d1c2da6`).
 
 ## 1. O pedido
