@@ -57,15 +57,15 @@ Lido assim:
 
 ### 3.2 A base em 4 idiomas
 
-- As traduções ficam em `knowledge/i18n/` (`en.md`, `es.md`, `zh.md`, e `pt.md` para o `community.md`, que é em
-  inglês).
+- As traduções ficam em `knowledge/i18n/` (`en.md`, `es.md`, `zh.md`, e `pt.md` para o `community.md` e o `product.md`,
+  que são em inglês).
   - Cada seção traduzida aponta o arquivo e o título da seção original.
   - Ela também guarda uma impressão (sha256, 12 caracteres) do texto original que traduz.
   - A pasta não entra no contexto que vai para a IA: só a resposta pela base lê as traduções.
 - **Falha fechada.** Se a seção original mudar, a tradução velha é recusada, ninguém a recebe e a carga da base registra
   o erro. Assim o deploy para no portão "knowledge load errors" até a tradução ser refeita.
 - **Testes:**
-  - toda seção que o ZION lê para os membros tem as 3 traduções, todas em dia;
+  - toda seção que o ZION lê para os membros existe nos 4 idiomas, com as traduções em dia;
   - números, endereços (swap-z.com, e-mails) e nomes próprios aparecem iguais em cada tradução;
   - cada tradução passa pelo mesmo filtro (`validate_public_response`) que a original (feito de outro jeito: o filtro
     lê o original, ver §7).
@@ -81,9 +81,12 @@ Lido assim:
   - Ela nunca vai ao Grok.
   - O tema "token ZETTA" sai da lista de temas do Grok.
 - **A recusa de conselho de investimento** continua antes dela (por exemplo, "vale a pena comprar zetta?").
-- **Tokens em geral seguem respondidos:** trocar tokens e analisar um token no Explorer são assuntos da Z-SWAP.
+- **Tokens em geral não caem na resposta do token:** trocar tokens e analisar um token no Explorer são assuntos da
+  Z-SWAP.
 - **Duas seções novas**, tiradas dos textos do site: "Como funciona o Early Access" (`whitelist-bifrost.md`) e "Como
   conectar a carteira" (`wallet-guide.md`).
+- **Carteira drenada** (a prova pediu, §7.3): "minha carteira foi drenada" e "como revogo uma aprovação?" vão para a
+  seção "Carteira drenada ou aprovação maliciosa", antes de qualquer outra.
 - **O Founder Pass continua.** Pelos textos do site, a whitelist do Early Access é a da venda do Founder Pass.
 
 ### 3.4 Os textos fixos
@@ -102,8 +105,8 @@ Lido assim:
 - **O detector**, com perguntas de cada idioma: as comuns, as curtas e as que misturam idiomas.
 - **As perguntas comuns** em pt, en, es e zh: a resposta sai no idioma certo e da seção certa.
 - **As traduções:** completas, em dia, com os números e os links iguais aos do original, e aprovadas pelo filtro.
-- **O token:** perguntas nos 4 idiomas recebem a resposta fixa e nunca chegam ao Grok. Perguntas sobre trocar tokens
-  continuam respondidas.
+- **O token:** perguntas nos 4 idiomas recebem a resposta fixa e nunca chegam ao Grok. Perguntas sobre trocar tokens não
+  caem na resposta do token.
 - **Quebras deliberadas.** Cada uma tem de ser pega por um teste.
 - **`validate.sh`** no commit exato, com a árvore limpa.
 
@@ -126,10 +129,13 @@ Em 20 e 21/12/2026, no branch local `feat/idioma-e-base-20261220`, sem push.
 
 ### 7.1 O idioma
 
-- `idioma.idioma_da_resposta` decide pt, en, es ou zh. Vale para a pergunta direta ao ZION no grupo (`respond()`), para a
-  ajuda do grupo, para a moderação, para o privado (`AIService.answer`) e para a resposta pela base.
-- O "ö" de BIFRÖST deixou de contar como alemão. Antes, "BIFRÖST?" saía em inglês mesmo com o app do Telegram em
-  espanhol.
+- `idioma.idioma_da_resposta` decide pt, en, es ou zh. Vale para:
+  - a pergunta direta ao ZION no grupo (`respond()`);
+  - a conversa que o ZION responde sozinho e o privado (`AIService.answer`);
+  - a ajuda do grupo e a recusa de segurança no grupo;
+  - a resposta pela base.
+- O "ö" de BIFRÖST deixou de contar como alemão. Na primeira versão desta entrega, "BIFRÖST?" saía em inglês mesmo com
+  o app do Telegram em espanhol.
 
 ### 7.2 A base em 4 idiomas
 
@@ -143,7 +149,8 @@ Em 20 e 21/12/2026, no branch local `feat/idioma-e-base-20261220`, sem push.
   - Por isso, em cada idioma respondem as mesmas seções que em português.
   - As 5 seções que o filtro já recusava em português seguem recusadas em todos os idiomas.
 - **O ELEVATED.** A seção "O que significa ELEVATED?" ganhou os rótulos `PT-BR:` e `EN:`, para cada idioma ler só o seu
-  parágrafo. O texto não mudou, e o `MANIFEST.md` passou para a versão 2026-12-21.
+  parágrafo. O conteúdo não mudou, só entraram os rótulos. O `MANIFEST.md` registra a versão
+  2026-12-21 do `zion-faq.md`.
 - **Duas seções novas, tiradas do site:** "Como funciona o Early Access" e "Como conectar a carteira".
 - **As palavras do site.** As traduções usam os termos dos textos oficiais do site. Números, endereços, e-mails e
   comandos são iguais aos do original (conferido por teste).
@@ -153,28 +160,30 @@ Em 20 e 21/12/2026, no branch local `feat/idioma-e-base-20261220`, sem push.
 As perguntas de prova acharam lacunas, consertadas nos 4 idiomas:
 - **Carteira drenada** e "como revogo uma aprovação?": a seção "Carteira drenada ou aprovação maliciosa" vem antes de
   qualquer outra. Em português, que é o que está no ar, ela não era achada.
-- **"Como confirmo meu e-mail?"**: a seção do e-mail de confirmação. Em português e em chinês, não era achada.
-- **"¿qué exchanges…?"** (es), **"有哪些方案？"** (zh) e **"is a token a scam?"** (en): agora acham a lista das
+- **"Como confirmo meu e-mail?"**: a seção do e-mail de confirmação. Em português, que é o que está no ar, também não
+  era achada.
+- **"¿qué exchanges…?"** (es), **"有哪些方案？"** (zh) e **"how do I check if a token is a scam?"** (en): agora acham a lista das
   corretoras, os planos e a segurança, como em português.
-- **A busca em chinês** não conta mais palavras de pergunta como assunto ("是什么", "什么意思"). Antes, "方案是什么？",
-  "这是什么？" e "什么是 gas？" recebiam com confiança alta uma seção que não tinha nada a ver (o ELEVATED ou a apresentação
-  da Z-SWAP).
+- **A busca em chinês** não conta mais palavras de pergunta como assunto ("是什么", "什么意思"). Na primeira versão
+  desta entrega, "方案是什么？", "这是什么？" e "什么是 gas？" recebiam com confiança alta uma seção que não tinha nada a
+  ver (o ELEVATED ou a apresentação da Z-SWAP).
 - **A busca em inglês e espanhol** não conta mais "does", "this", "cuales" e "mean" como assunto. Com isso, "what does
-  ELEVATED mean?" passou a ter resposta.
+  ELEVATED mean?" passou a ter resposta (no ar hoje, ela não tem).
 
 ### 7.4 O token
 
 - **A resposta fixa**, nos 4 idiomas, vem antes de qualquer seção. Ela vale no grupo, no privado e no `/ask`.
 - **Nunca vai ao Grok.** O tema "token ZETTA" saiu da lista de temas do Grok.
-- **Tokens como parte do produto seguem respondidos**, por exemplo "quais tokens posso trocar?" e "como vejo se um token
-  é golpe?".
+- **Tokens como parte do produto não caem nessa resposta.** "Como vejo se um token é golpe?" segue com a resposta de
+  segurança. "Quais tokens posso trocar?" não tem resposta oficial na base, nem no ar hoje nem nesta entrega (§7.8).
 
 ### 7.5 O Grok só em português
 
 - O aviso e o botão são texto jurídico em português. Por isso, só pergunta em português pode ir ao Grok.
   - O `respond()` já seguia essa regra.
   - O `ask()` antigo passou a seguir também. Ele não é chamado no código, mas agora tem o mesmo bloqueio.
-- Uma pergunta difícil em outro idioma recebe a resposta da base ou "ainda não há resposta oficial", no idioma dela.
+- Uma pergunta difícil em outro idioma recebe a resposta da base ou "Ainda não tenho uma resposta oficial pronta para
+  isso", no idioma dela.
 
 ### 7.6 Os textos fixos e os grupos
 
@@ -187,19 +196,22 @@ As perguntas de prova acharam lacunas, consertadas nos 4 idiomas:
 
 ### 7.7 Testes e provas
 
-- **`tests/test_idioma_e_base.py`:** 44 testes novos. Cobrem o idioma, os textos fixos, o token, a base traduzida, o
-  carregador das traduções, o filtro, os grupos, o privado e a comunidade.
-- **A suíte inteira** passou com 1.267 testes. Antes desta entrega eram 1.223.
+- **46 testes novos:** 44 em `tests/test_idioma_e_base.py` e 2 em `tests/test_local_answers.py`. Os do arquivo novo
+  cobrem o idioma, os textos fixos, o token, a base traduzida, o carregador das traduções, o filtro, os grupos, o
+  privado e a comunidade.
+- **A suíte inteira** passou com 1.267 testes. Antes desta entrega eram 1.221.
 - **Perguntas de prova:** 33 assuntos, cada um perguntado nos 4 idiomas (132 perguntas). Os 33 acertaram.
 - **Regressão da busca:** 150 perguntas em inglês, espanhol e chinês, rodadas antes e depois de cada conserto da busca.
   Só mudou o que o conserto queria mudar.
 - **Quebras deliberadas:** 29 de 29 foram pegas pelos testes, e a árvore voltou idêntica (a mesma impressão).
-- **`validate.sh`** foi rodado no commit exato, com a árvore limpa. O resultado está na evidência
-  `idioma-e-base-20261221`.
+- **`validate.sh`** foi rodado no commit exato do código e de novo no commit que corrige este documento, com a árvore
+  limpa. Os resultados estão na evidência `idioma-e-base-20261221`.
 
 ### 7.8 Para depois (fora desta entrega)
 
 - **"Quais são as regras do grupo?"** Hoje o `/rules` responde. Uma resposta em linguagem natural precisa saber em qual
   grupo foi a pergunta, porque no BIFRÖST as regras são as do BIFRÖST.
 - **O aviso do Grok em outros idiomas** precisa do advogado.
+- **"Quais tokens posso trocar?"** não tem resposta oficial. Ela pede um texto oficial sobre os tokens e as redes do
+  swap.
 - **A frase de limite do `/ask`** ("Limite temporário de perguntas atingido") segue em português.
