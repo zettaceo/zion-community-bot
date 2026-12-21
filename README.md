@@ -78,7 +78,8 @@ Release selection is bound to one approved 40-character production SHA, with pre
 Member/basic:
 
 - `/start`
-- `/rules`
+- `/rules` or `/regras` — the rules of the group it is sent in (Z-SWAP or BIFRÖST), in the sender's Telegram language;
+  `/rules en|es|zh|pt` picks the language (`docs/PLANO-REGRAS-DOS-GRUPOS-20261221.md`)
 - `/status`
 - `/id`
 - `/ask <question>`

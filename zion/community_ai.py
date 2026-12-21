@@ -30,7 +30,7 @@ from .agents import AgentId
 from .ai_service import sanitize_for_ai
 from .escalation import XAI_MODEL, XAI_PROVIDER, escalation_status
 from .knowledge_tools import KnowledgeTools
-from . import idioma
+from . import idioma, regras
 from .local_answers import HIGH, asks_about_token, local_answer, question_is_complex, small_talk_reply
 from .logging_safe import contains_high_confidence_credential
 from .models import OperatingState
@@ -326,7 +326,8 @@ class CommunityAI:
             await message.reply_text(small, reply_to_message_id=message.message_id)
             return
         try:
-            local = local_answer(self.knowledge, question, language=language)
+            local = local_answer(self.knowledge, question, language=language,
+                                 group=regras.grupo_do_chat(message.chat.id, message.chat.type))
         except Exception as exc:
             logger.warning('Resposta local indisponível | error=%s', type(exc).__name__)
             local = None
