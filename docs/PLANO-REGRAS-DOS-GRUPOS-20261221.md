@@ -1,8 +1,8 @@
 # PLANO — As regras de cada grupo, no /rules e na pergunta "quais são as regras?"
 
-**Status: 🟡 código pronto (21/12/2026), no branch local `feat/regras-dos-grupos-20261221`, sem push; a validação está no
-§7. 🔴 No ar nada muda até o OK do deploy.** O branch sai da `zion-v1.1-dev` `d8a29d3`, que tem a mesma árvore da
-produção `11590c7` (`2a1485ac`).
+**Status: 🟢 código pronto e testado (21/12/2026), no branch local `feat/regras-dos-grupos-20261221`, sem push; 🔴 no ar
+nada muda até o OK do deploy.** O que foi feito está no §7. O branch sai da `zion-v1.1-dev` `d8a29d3`, que tem a mesma
+árvore da produção `11590c7` (`2a1485ac`).
 
 ## 1. O pedido
 
@@ -138,7 +138,24 @@ a tradução usa as palavras que a base já usa.
 
 ## 7. O que foi feito
 
-Preenchido depois da validação.
+Em 21/12/2026, no branch local `feat/regras-dos-grupos-20261221`, sem push.
+
+- **O commit do código:** `d2eb419`, com a árvore `744bcb12`. Ele traz o `zion/regras.py`, as ligações do §4.2, os
+  testes, este plano e a linha do /regras no README.
+- **`validate.sh` no `d2eb419`,** com a árvore limpa: OK. Foram 1.302 testes (eram 1.267, e 35 são novos), e a
+  varredura de segredos deu OK.
+- **As quebras deliberadas:** 24 de 24 pegas pelos testes. Entre elas: uma letra trocada no texto aprovado, um e-mail
+  trocado no espanhol, o /rules some do chinês, o resumo do BIFRÖST diferente da base, o BIFRÖST tratado como o grupo
+  da Z-SWAP, qualquer frase com "regras" virando pedido, o /regras fora dos comandos e cada caminho do §4.2 sem as
+  regras. Com tudo restaurado, os 219 testes das suítes vizinhas passam.
+- **Antes e depois, sem rede e sem modelo:** 242 perguntas, comparando a árvore da produção (`d8a29d3`, igual à do
+  `11590c7`) com a entrega. São as 132 da entrega do idioma, as 150 da regressão em inglês, espanhol e chinês e as
+  listas dos testes novos, sem repetidas.
+  - 206 respostas ficaram iguais;
+  - 36 mudaram, todas para os textos das regras;
+  - nenhuma mudou em outra coisa, e nenhuma pergunta das regras ficou sem as regras.
+- **As Regras do BIFRÖST:** antes, a pergunta "quais são as regras do bifrost?" só tinha resposta chamando o bot.
+  Agora também tem sem chamar e no privado, com o mesmo resumo e o título.
 
 ## 8. A publicação
 
