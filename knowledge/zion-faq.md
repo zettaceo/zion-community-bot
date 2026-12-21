@@ -38,9 +38,9 @@ When an administrator opens an AMA in the chat, use /ama followed by your questi
 
 # O que significa ELEVATED?
 
-ELEVATED é um estado operacional temporário usado quando sinais objetivos, como entrada em massa ou pico distribuído de mensagens, justificam controles de flood mais rígidos. Entrar em ELEVATED não pune automaticamente um indivíduo.
+PT-BR: ELEVATED é um estado operacional temporário usado quando sinais objetivos, como entrada em massa ou pico distribuído de mensagens, justificam controles de flood mais rígidos. Entrar em ELEVATED não pune automaticamente um indivíduo.
 
-ELEVATED is a temporary operating state used when objective signals such as mass joins or a distributed message burst justify tighter flood controls. Entering ELEVATED does not automatically punish an individual.
+EN: ELEVATED is a temporary operating state used when objective signals such as mass joins or a distributed message burst justify tighter flood controls. Entering ELEVATED does not automatically punish an individual.
 
 # Segurança de carteira / Wallet security
 

@@ -86,10 +86,16 @@ class LocalAnswerTests(unittest.TestCase):
                 self.assertEqual(advice.text, public_fallback_for('investment_advice'))
 
     def test_no_section_means_no_answer_not_a_guess(self):
-        for question in ('vocês vão listar a zetta na binance?', 'qual a melhor estratégia de dca para iniciantes?',
-                         '???', ''):
+        for question in ('qual a melhor estratégia de dca para iniciantes?', '???', ''):
             with self.subTest(question=question):
                 self.assertIsNone(local_answer(self.kb, question))
+
+    def test_a_token_question_gets_the_scope_reply_not_a_section(self):
+        # The owner, 2026-12-20: the bot talks only about Z-SWAP and the
+        # Early Access, never about a token (zion/local_answers.py).
+        answer = local_answer(self.kb, 'vocês vão listar a zetta na binance?')
+        self.assertEqual((answer.source, answer.confidence), ('scope:token', HIGH))
+        self.assertIn('Sobre token, não falo por aqui', answer.text)
 
     def test_answers_drop_notes_written_for_zion_and_unwrap_lines(self):
         questions = ('o que é o Founder Pass?', 'quais são os planos?', 'quanto custa o plano pilot?',
@@ -214,9 +220,20 @@ class DisabledAIServiceAnswersFromTheBaseTests(unittest.TestCase):
         self.assertEqual(self.db.ai_tokens_since(0), 0)
 
     def test_without_an_answer_it_says_so_instead_of_blaming_the_ai(self):
-        answer = self.ask('vocês vão listar a zetta na binance amanhã cedo?')
+        answer = self.ask('qual a melhor estratégia de dca para iniciantes amanhã cedo?')
         self.assertNotIn('Ainda não consigo responder por IA', answer.text)
         self.assertNotEqual(answer.model, LOCAL_KNOWLEDGE_MODEL)
+        self.assertEqual(self.db.ai_tokens_since(0), 0)
+
+    def test_a_token_question_gets_the_scope_reply_before_any_section(self):
+        answer = self.ask('vocês vão listar a zetta na binance amanhã cedo?')
+        self.assertIn('Sobre token, não falo por aqui', answer.text)
+        self.assertEqual(answer.model, 'zion-local')
+        row = self.db._conn.execute(
+            "SELECT metadata_json FROM ai_events WHERE purpose='support_answer'").fetchone()
+        metadata = json.loads(row['metadata_json'])
+        self.assertEqual(metadata['local_template'], 'token_scope')
+        self.assertIs(metadata['provider_called'], False)
         self.assertEqual(self.db.ai_tokens_since(0), 0)
 
 

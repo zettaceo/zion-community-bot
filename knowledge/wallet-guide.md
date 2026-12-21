@@ -25,6 +25,14 @@ A rede selecionada aparece dentro do aplicativo ou da extensão da carteira.
 Antes de confirmar uma operação, a rede ativa na carteira deve ser a mesma
 rede escolhida na operação; se não for, troque a rede na carteira primeiro.
 
+# Como conectar a carteira
+
+Na whitelist, em swap-z.com/whitelist, a conexão é com uma carteira Solana: toque em Conectar ao lado da sua carteira, ou em Instalar se ela ainda não estiver no aparelho. No celular, abra a página dentro do app da carteira pelo botão "Abrir no app"; na Phantom, o botão é "Abrir no Phantom".
+
+Na plataforma da Z-SWAP, o botão "Conectar Carteira" aceita carteiras EVM e Solana. MetaMask, Rabby e Coinbase Wallet são opções populares.
+
+Se a conexão der erro, informe qual carteira e qual rede você usa e qual mensagem aparece, para o suporte ajudar em suporte@swap-z.com. Nunca compartilhe a seed phrase, a chave privada ou a senha da carteira com ninguém.
+
 # Segurança da carteira de terceiros
 
 A carteira pertence ao usuário. A Z-SWAP não guarda a seed phrase nem a chave

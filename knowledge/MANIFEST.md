@@ -126,7 +126,7 @@ model context is built.
       "file": "zion-faq.md",
       "classification": "PUBLIC",
       "status": "CURRENT",
-      "version": "2026-12-20",
+      "version": "2026-12-21",
       "source_identity": "zion-community-faq",
       "allowed_agents": [
         "zion",
@@ -141,7 +141,7 @@ model context is built.
       "superseded_by": null,
       "freshness": "snapshot_only",
       "valid_until": null,
-      "notes": "Versioned approved projection; snapshot is not proof of current deployed behavior. Source changes require explicit reconciliation."
+      "notes": "Versioned approved projection; snapshot is not proof of current deployed behavior. Source changes require explicit reconciliation. 2026-12-21: “O que significa ELEVATED?” got PT-BR:/EN: labels so each language reads only its own paragraph; the text is unchanged."
     },
     {
       "file": "zswap-features.md",
@@ -236,7 +236,7 @@ model context is built.
       "file": "wallet-guide.md",
       "classification": "PUBLIC",
       "status": "CURRENT",
-      "version": "2026-11-19",
+      "version": "2026-12-20",
       "source_identity": "zion-wallet-recognition-guide",
       "allowed_agents": [
         "zion",
@@ -252,13 +252,13 @@ model context is built.
       "superseded_by": null,
       "freshness": "snapshot_only",
       "valid_until": null,
-      "notes": "Owner-approved 2026-11-02 recognition guide for third-party wallets; not a compatibility list. Recheck icons and names when wallets rebrand. Drained-wallet / malicious-approval section owner-approved 2026-11-19."
+      "notes": "Owner-approved 2026-11-02 recognition guide for third-party wallets; not a compatibility list. Recheck icons and names when wallets rebrand. Drained-wallet / malicious-approval section owner-approved 2026-11-19. “Como conectar a carteira” added 2026-12-20 from the public swap-z.com wallet texts (main 8add8af: whitelist wallet step, topbar and connect modal)."
     },
     {
       "file": "whitelist-bifrost.md",
       "classification": "PUBLIC",
       "status": "CURRENT",
-      "version": "2026-12-20",
+      "version": "2026-12-20.2",
       "source_identity": "zswap-public-whitelist-bifrost",
       "allowed_agents": [
         "zion",
@@ -275,7 +275,7 @@ model context is built.
       "superseded_by": null,
       "freshness": "snapshot_only",
       "valid_until": null,
-      "notes": "Projection of the public swap-z.com texts on 2026-12-20 (main 8add8af): /whitelist, /whitelist/membro, Regras do BIFRÖST v1.1 and Terms clause 16. Recheck when those texts get a new version."
+      "notes": "Projection of the public swap-z.com texts on 2026-12-20 (main 8add8af): /whitelist, /whitelist/membro, Regras do BIFRÖST v1.1 and Terms clause 16. “Como funciona o Early Access” added 2026-12-20 (version .2) from the same texts. Recheck when those texts get a new version."
     }
   ]
 }

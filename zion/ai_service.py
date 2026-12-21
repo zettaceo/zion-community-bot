@@ -30,7 +30,8 @@ from .models import (
 )
 from .secret_store import SecretStore
 from .router import _fold
-from .local_answers import local_answer
+from . import idioma
+from .local_answers import asks_about_token, local_answer, token_scope_reply
 
 # A reviewed section read out without any model (zion/local_answers.py). Kept
 # apart from "zion-local", which names the fixed local templates (wallet triage).
@@ -771,6 +772,28 @@ class AIService:
             # handoff after confirmation). Fixed host text, never member input.
             context = (context + "\n\n" + capabilities).strip()
         question_hash = self._hash_text(safe_question)
+        # The member's language (2026-12-20): the triage reading when there is
+        # one, else the question itself; answers from the base follow it.
+        answer_language = idioma.idioma_suportado(reply_language) or idioma.idioma_da_resposta(question)
+
+        if asks_about_token(question):
+            # The bot answers only about Z-SWAP and the Early Access; a token
+            # question gets the fixed scope reply and never a model call.
+            self._record_ai_event(
+                chat_id=chat_id,
+                user_id=user_id,
+                purpose="support_answer",
+                model="zion-local",
+                success=True,
+                input_hash=question_hash,
+                metadata={
+                    "knowledge_hits": 0,
+                    "provider_called": False,
+                    "agent_id": selected_agent.value,
+                    "local_template": "token_scope",
+                },
+            )
+            return AIAnswer(text=token_scope_reply(answer_language), model="zion-local")
 
         if (selected_agent is AgentId.EIR
                 and _wallet_connection_failure(interpretation.canonical)):
@@ -803,6 +826,7 @@ class AIService:
         canonical_answer = self.knowledge.canonical_finite_answer(
             safe_question,
             agent_id=selected_agent,
+            language=answer_language,
         )
         if canonical_answer is not None:
             self._record_ai_event(
@@ -831,7 +855,8 @@ class AIService:
         if not self.enabled:
             # No model in this runtime: answer from the reviewed sections
             # themselves (zion/local_answers.py) instead of "não consigo".
-            local = local_answer(self.knowledge, safe_question, agent_id=selected_agent)
+            local = local_answer(self.knowledge, safe_question, agent_id=selected_agent,
+                                 language=answer_language)
             if local is not None:
                 self._record_ai_event(
                     chat_id=chat_id,
