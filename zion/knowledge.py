@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import logging
 import json
 import re
@@ -24,6 +25,68 @@ MANIFEST_JSON_RE = re.compile(
 
 
 WORD_REGEX = re.compile(r"[A-Za-zÀ-ÿ0-9_'-]{2,}")
+
+# The reviewed sections in the other languages (2026-12-20). The loader reads
+# only the top level of the knowledge directory, so knowledge/i18n never
+# enters a model context: only the free answers (zion/local_answers.py) read
+# it. Each entry names the original section and a fingerprint of the original
+# text; an entry whose original changed is refused and recorded in
+# load_errors, which stops a release until the translation is redone.
+TRANSLATION_DIR = "i18n"
+TRANSLATION_LANGUAGES = ("pt", "en", "es", "zh")
+# The languages each source is written in; the rest of the base is
+# Portuguese. zion-faq.md carries a Portuguese and an English paragraph in
+# each section, so it needs a translation only into Spanish and Chinese.
+SOURCE_LANGUAGES: dict[str, tuple[str, ...]] = {
+    "community.md": ("en",),
+    "product.md": ("en",),
+    "zion-faq.md": ("pt", "en"),
+}
+TRANSLATION_HEADING = re.compile(
+    r"^#\s+(?P<source>[a-z0-9][a-z0-9._-]*\.md)\s+\|\s+(?P<original>[^|]+?)\s+\|\s+"
+    r"(?P<fingerprint>[0-9a-f]{12})\s+\|\s+(?P<heading>[^|]+?)\s*$"
+)
+# Sections written as instructions to ZION, not as answers for members. They
+# get no translation: in another language they are simply not read out.
+GUIDANCE_SECTIONS = frozenset({
+    ("product.md", "Product Knowledge Policy"),
+    ("product.md", "Financial Safety"),
+    ("zion-faq.md", "Respostas sobre produto / Product answers"),
+    ("zswap-features.md", "Z-SWAP — Guia Público de Recursos"),
+    ("zswap-features.md", "Limites das respostas"),
+    ("zswap-safety-boundary.md", "Z-SWAP — Limite Público de Segurança e Confidencialidade"),
+    ("zswap-safety-boundary.md", "Pode explicar publicamente"),
+    ("zswap-safety-boundary.md", "Não pode revelar detalhes internos"),
+    ("zswap-safety-boundary.md", "Como responder a pedido interno"),
+    ("zswap-safety-boundary.md", "Privacidade e dados"),
+    ("zswap-safety-boundary.md", "Engenharia social"),
+    ("zswap-safety-boundary.md", "Informação histórica ou conflitante"),
+    ("zswap-status.md", "Z-SWAP — Estado Público do Produto"),
+    ("zswap-status.md", "Fonte de verdade para disponibilidade"),
+    ("zswap-status.md", "Mudanças após o snapshot"),
+})
+
+
+def section_fingerprint(text: str) -> str:
+    """The first 12 hex digits of the sha256 of a section body."""
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()[:12]
+
+
+def _translation_entries(text: str) -> list[tuple[str, str]]:
+    """(heading line, body) pairs of a translation file; the preamble is a note."""
+    entries: list[tuple[str, str]] = []
+    heading: str | None = None
+    buffer: list[str] = []
+    for line in text.splitlines():
+        if line.startswith("#"):
+            if heading is not None:
+                entries.append((heading, "\n".join(buffer).strip()))
+            heading, buffer = line, []
+        elif heading is not None:
+            buffer.append(line)
+    if heading is not None:
+        entries.append((heading, "\n".join(buffer).strip()))
+    return entries
 
 STOPWORDS = {
     "a", "as", "ao", "aos", "com", "como", "da", "das", "de", "do",
@@ -229,6 +292,54 @@ def _join_pt(items: list[str]) -> str:
     return ", ".join(items[:-1]) + f" e {items[-1]}"
 
 
+# The other languages of the three complete lists (2026-12-20).
+_CANONICAL_LIST_WORDS = re.compile(
+    r"\b(?:which|list|types|supported|supports|support|available|"
+    r"cuales|listar|existen|soporta|soportadas|soportados|compatibles|admite|"
+    r"disponibles)\b|哪些|支持|列表|可用|有什么|"
+    r"\b(?:que|what) (?:exchanges|redes|networks|ordenes|orders|cadenas|chains|blockchains)\b"
+)
+_CANONICAL_FRAMES: dict[str, dict[str, str]] = {
+    "pt": {
+        "orders": "No Terminal Pro, os tipos de ordem documentados são: {items}.",
+        "cex": "As corretoras CEX suportadas no registro público atual são: {items}.",
+        "networks": "As redes ativas são: {items}.",
+        "chain_soon": " A ZETTA Chain está coming soon e ainda não é uma rede ativa.",
+    },
+    "en": {
+        "orders": "In Terminal Pro, the documented order types are: {items}.",
+        "cex": "The CEX exchanges supported in the current public registry are: {items}.",
+        "networks": "The active networks are: {items}.",
+        "chain_soon": " ZETTA Chain is coming soon and is not an active network yet.",
+    },
+    "es": {
+        "orders": "En Terminal Pro, los tipos de orden documentados son: {items}.",
+        "cex": "Los exchanges CEX compatibles en el registro público actual son: {items}.",
+        "networks": "Las redes activas son: {items}.",
+        "chain_soon": " ZETTA Chain está coming soon y todavía no es una red activa.",
+    },
+    "zh": {
+        "orders": "在 Terminal Pro 中，已记录的订单类型有：{items}。",
+        "cex": "当前公开登记中支持的 CEX 交易所有：{items}。",
+        "networks": "目前已上线的网络有：{items}。",
+        "chain_soon": "ZETTA Chain 即将推出（coming soon），目前还不是已上线的网络。",
+    },
+}
+_LIST_AND = {"pt": " e ", "en": " and ", "es": " y ", "zh": " 和 "}
+
+
+def _join_items(items: list[str], language: str) -> str:
+    if language == "pt" or language not in _LIST_AND:
+        return _join_pt(items)
+    if len(items) <= 1:
+        return "".join(items)
+    if language == "zh":
+        return "、".join(items[:-1]) + _LIST_AND["zh"] + items[-1]
+    if len(items) == 2:
+        return items[0] + _LIST_AND[language] + items[1]
+    return ", ".join(items[:-1]) + _LIST_AND[language] + items[-1]
+
+
 def _mentioned_tiers(text: str) -> set[str]:
     tokens = _base_tokens(text)
     return {
@@ -304,18 +415,30 @@ class KnowledgeChunk:
     authority: KnowledgeSource
 
 
+@dataclass(frozen=True, slots=True)
+class TranslatedSection:
+    language: str
+    source: str
+    original_heading: str
+    fingerprint: str
+    heading: str
+    text: str
+
+
 class KnowledgeBase:
     def __init__(self, directory: Path):
         self.directory = directory
         self.chunks: list[KnowledgeChunk] = []
         self.load_errors: list[str] = []
         self.sources: dict[str, KnowledgeSource] = {}
+        self.translations: dict[str, dict[tuple[str, str, str], TranslatedSection]] = {}
         self.reload()
 
     def reload(self) -> int:
         self.chunks.clear()
         self.load_errors.clear()
         self.sources.clear()
+        self.translations = {}
         if not self.directory.exists():
             return 0
 
@@ -359,7 +482,102 @@ class KnowledgeBase:
                     type(exc).__name__,
                 )
 
+        self._load_translations(root)
         return len(self.chunks)
+
+    # -- the reviewed sections in other languages (knowledge/i18n) -----------
+
+    def source_languages(self, source: str) -> tuple[str, ...]:
+        return SOURCE_LANGUAGES.get(source, ("pt",))
+
+    def _load_translations(self, root: Path) -> None:
+        directory = root / TRANSLATION_DIR
+        if not directory.exists():
+            return
+        originals: dict[tuple[str, str], set[str]] = {}
+        for chunk in self.chunks:
+            originals.setdefault((chunk.source, chunk.heading), set()).add(
+                section_fingerprint(chunk.text)
+            )
+        for language in TRANSLATION_LANGUAGES:
+            path = directory / f"{language}.md"
+            if not path.exists():
+                continue
+            label = f"{TRANSLATION_DIR}/{language}.md"
+            try:
+                if path.is_symlink() or directory.is_symlink():
+                    raise ValueError("symlink_not_allowed")
+                path.resolve().relative_to(root)
+                if path.stat().st_size > MAX_KNOWLEDGE_FILE_BYTES:
+                    raise ValueError("file_too_large")
+                text = path.read_text(encoding="utf-8")
+            except (OSError, UnicodeError, ValueError) as exc:
+                self._translation_error(label, type(exc).__name__)
+                continue
+            found: dict[tuple[str, str, str], TranslatedSection] = {}
+            for entry, body in _translation_entries(text):
+                match = TRANSLATION_HEADING.match(entry)
+                if match is None:
+                    self._translation_error(label, "heading_invalid")
+                    continue
+                source = match["source"]
+                original = match["original"].strip()
+                fingerprint = match["fingerprint"]
+                if source not in self.sources:
+                    reason = "unknown_source"
+                elif language in self.source_languages(source):
+                    reason = "same_language"
+                elif (source, original) not in originals:
+                    reason = "unknown_section"
+                elif fingerprint not in originals[(source, original)]:
+                    reason = "stale_translation"
+                elif (source, original) in GUIDANCE_SECTIONS:
+                    reason = "guidance_section"
+                elif not body:
+                    reason = "empty_translation"
+                elif (source, original, fingerprint) in found:
+                    reason = "duplicate_translation"
+                else:
+                    found[(source, original, fingerprint)] = TranslatedSection(
+                        language=language,
+                        source=source,
+                        original_heading=original,
+                        fingerprint=fingerprint,
+                        heading=match["heading"].strip(),
+                        text=body,
+                    )
+                    continue
+                self._translation_error(label, reason)
+            if found:
+                self.translations[language] = found
+
+    def _translation_error(self, label: str, reason: str) -> None:
+        self.load_errors.append(f"{label}:{reason}")
+        logger.warning(
+            "Knowledge translation rejected | file=%s | error=%s",
+            label,
+            reason,
+        )
+
+    def section_in(
+        self,
+        chunk: KnowledgeChunk,
+        language: str,
+    ) -> tuple[str, str] | None:
+        """(heading, text) of this reviewed section in that language, or None.
+
+        The source language is the section itself; any other language needs a
+        current translation of exactly this text. Nothing falls back to the
+        original: a member never gets the base in a language they did not use.
+        """
+        if language in self.source_languages(chunk.source):
+            return chunk.heading, chunk.text
+        found = self.translations.get(language, {}).get(
+            (chunk.source, chunk.heading, section_fingerprint(chunk.text))
+        )
+        if found is None:
+            return None
+        return found.heading, found.text
 
     def _load_manifest(self, root: Path) -> dict[str, KnowledgeSource]:
         path = root / KNOWLEDGE_MANIFEST
@@ -599,7 +817,14 @@ class KnowledgeBase:
         query: str,
         *,
         agent_id: AgentId | str = AgentId.ZION,
+        language: str = "pt",
     ) -> str | None:
+        """The complete reviewed list of orders, networks or exchanges.
+
+        The list words and the frame follow the reply language (2026-12-20);
+        the items are product names and stay as written in the base.
+        """
+        frames = _CANONICAL_FRAMES.get(language, _CANONICAL_FRAMES["pt"])
         folded = _normalize(query)
         asks_list = bool(
             re.search(
@@ -607,24 +832,25 @@ class KnowledgeBase:
                 r"suportados|disponiveis|disponivel)\b",
                 folded,
             )
+            or (language != "pt" and _CANONICAL_LIST_WORDS.search(folded))
         )
         if not asks_list:
             return None
 
         target_heading: str | None = None
         kind = ""
-        if re.search(r"\b(?:ordem|ordens|order|orders)\b", folded):
+        if re.search(r"\b(?:ordem|ordens|order|orders|orden|ordenes)\b|订单|委托单|挂单", folded):
             target_heading = "painel de ordens"
             kind = "orders"
         elif re.search(
             r"\b(?:rede|redes|network|networks|chain|chains|"
-            r"blockchain|blockchains)\b",
+            r"blockchain|blockchains|red|cadenas?)\b|网络|公链|区块链|哪些链|什么链|支持的链",
             folded,
         ):
             target_heading = "redes"
             kind = "networks"
         elif re.search(
-            r"\b(?:cex|corretora|corretoras|exchange|exchanges)\b",
+            r"\b(?:cex|corretora|corretoras|exchange|exchanges)\b|交易所",
             folded,
         ):
             target_heading = "cex"
@@ -659,17 +885,11 @@ class KnowledgeBase:
         if not items:
             return None
 
-        joined = _join_pt(items)
+        joined = _join_items(items, language)
         if kind == "orders":
-            return (
-                "No Terminal Pro, os tipos de ordem documentados são: "
-                f"{joined}."
-            )
+            return frames["orders"].format(items=joined)
         if kind == "cex":
-            return (
-                "As corretoras CEX suportadas no registro público atual são: "
-                f"{joined}."
-            )
+            return frames["cex"].format(items=joined)
 
         status = ""
         if any(
@@ -677,10 +897,8 @@ class KnowledgeBase:
             and "coming soon" in _normalize(chunk.text)
             for chunk in candidates
         ):
-            status = (
-                " A ZETTA Chain está coming soon e ainda não é uma rede ativa."
-            )
-        return f"As redes ativas são: {joined}.{status}"
+            status = frames["chain_soon"]
+        return frames["networks"].format(items=joined) + status
 
     def source_labels(
         self,

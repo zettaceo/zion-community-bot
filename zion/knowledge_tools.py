@@ -64,6 +64,43 @@ def _swap_explanation_companions(query: str, corpus, agent: AgentId):
     return tuple(selected[identity] for identity in _SWAP_EXPLANATION_SECTIONS)
 
 
+_WALLET_CONNECTION_PAIR = (
+    ('wallet-guide.md', 'Como conectar a carteira'),
+    ('zswap-features.md', 'Segurança de autenticação'),
+)
+
+
+def _wallet_connection_companions(chunks, corpus, agent: AgentId, limit: int):
+    """Keep the authentication section next to the connection how-to.
+
+    Connecting a wallet and signing to authenticate are different steps; the
+    how-to (2026-12-20) must not push the authentication section out of a
+    bounded result. The lowest-ranked other section gives way instead.
+    """
+    identities = [(chunk.source, chunk.heading) for chunk in chunks]
+    connect, authentication = _WALLET_CONNECTION_PAIR
+    if connect not in identities or authentication in identities:
+        return list(chunks)
+    companion = next((
+        chunk for chunk in corpus
+        if (chunk.source, chunk.heading) == authentication
+        and chunk.authority.classification is KnowledgeClassification.PUBLIC
+        and chunk.authority.allows(agent)
+    ), None)
+    if companion is None:
+        return list(chunks)
+    position = identities.index(connect) + 1
+    result = list(chunks[:position]) + [companion] + list(chunks[position:])
+    while len(result) > limit:
+        for index in range(len(result) - 1, -1, -1):
+            if (result[index].source, result[index].heading) not in _WALLET_CONNECTION_PAIR:
+                del result[index]
+                break
+        else:
+            break
+    return result
+
+
 def _comparison_status_companions(query: str, corpus, agent: AgentId):
     """Keep public feature qualifiers with a broad product comparison.
 
@@ -274,6 +311,9 @@ class KnowledgeTools:
         if self._knowledge.load_errors:
             return KnowledgeToolResult(operation, (), 'SOURCE_INVALID')
         chunks = self._knowledge.search(query, limit=12, agent_id=agent)
+        if operation == 'search_approved_knowledge':
+            chunks = _wallet_connection_companions(
+                chunks, getattr(self._knowledge, 'chunks', ()), agent, 12)
         fee_bundle = ()
         if operation == 'search_approved_knowledge' and not _mentioned_tiers(query):
             chunks, fee_bundle = _complete_fee_plan_siblings(

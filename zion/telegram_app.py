@@ -69,6 +69,7 @@ from .guardian import (
 )
 from .health import HealthService
 from .knowledge import KnowledgeBase
+from .local_answers import small_talk_reply
 from .logging_safe import (
     configure_logging,
     contains_high_confidence_credential,
@@ -835,22 +836,57 @@ def natural_conversation_question(
     return (cleaned or question)[:6000]
 
 
-def _community_help_reply(question: str) -> str | None:
+# The two community groups the bot serves (the owner, 2026-12-20): the Z-SWAP
+# group and BIFRÖST, the private group of the Early Access. Only the "what is
+# this group?" reply tells them apart; nothing else depends on these numbers.
+EARLY_ACCESS_GROUP_IDS = frozenset({-1006097564034})
+_COMMUNITY_HELP_I18N = re.compile(
+    r"\b(?:what is this group|what'?s this group(?: about)?|what group is this|what is this chat|"
+    r"where am i|what do (?:we|people) do here|how does (?:this|the) community work|"
+    r"que grupo es este|de que (?:trata|va) este grupo|donde estoy|estoy perdid[oa]|no entiendo nada|"
+    r"que hago aqui|como funciona la comunidad)\b|"
+    r"这是什么群|这个群是干什么的|这个群是做什么的|这个群干嘛的|这是哪里|这里是干嘛的|我在哪"
+)
+_COMMUNITY_HELP_TEXT = {
+    'zswap': {
+        'pt': ("Este é o grupo oficial da comunidade Z-SWAP. Aqui você pode "
+               "tirar dúvidas sobre a plataforma, recursos, planos e segurança. "
+               "O que você quer entender primeiro?"),
+        'en': ("This is the official Z-SWAP community group. Here you can ask about the "
+               "platform, its features, plans and security. What would you like to understand first?"),
+        'es': ("Este es el grupo oficial de la comunidad Z-SWAP. Aquí puedes resolver dudas sobre "
+               "la plataforma, sus recursos, planes y seguridad. ¿Qué quieres entender primero?"),
+        'zh': "这是 Z-SWAP 官方社区群。你可以在这里咨询平台、功能、套餐和安全相关的问题。你想先了解什么？",
+    },
+    'early_access': {
+        'pt': ("Este é o BIFRÖST, o grupo privado do Early Access da Z-SWAP. Aqui você tira "
+               "dúvidas sobre a whitelist, o Founder Pass e a plataforma. O que você quer saber primeiro?"),
+        'en': ("This is BIFRÖST, the private Early Access group of Z-SWAP. Here you can ask about "
+               "the whitelist, the Founder Pass and the platform. What would you like to know first?"),
+        'es': ("Este es BIFRÖST, el grupo privado del Early Access de Z-SWAP. Aquí puedes resolver "
+               "dudas sobre la whitelist, el Founder Pass y la plataforma. ¿Qué quieres saber primero?"),
+        'zh': "这里是 BIFRÖST，Z-SWAP Early Access 的私人群组。你可以在这里咨询白名单、Founder Pass 和平台相关的问题。你想先了解什么？",
+    },
+}
+
+
+def _community_help_reply(question: str, chat_id: int | None = None,
+                          language_code: str | None = None) -> str | None:
     folded = _fold_conversation_text(question)
-    if re.search(
+    portuguese = re.search(
         r"\b(?:que grupo e esse|do que se trata (?:esse|este) grupo|"
         r"onde estou|onde vim parar|estou perdido|estou perdida|"
         r"nao estou entendendo(?: nada)?|nao entendo nada|"
         r"alguem pode (?:me )?(?:explicar|ajudar)|"
         r"o que faco aqui|como funciona a comunidade)\b",
         folded,
-    ):
-        return (
-            "Este é o grupo oficial da comunidade Z-SWAP. Aqui você pode "
-            "tirar dúvidas sobre a plataforma, recursos, planos e segurança. "
-            "O que você quer entender primeiro?"
-        )
-    return None
+    )
+    if not portuguese and not _COMMUNITY_HELP_I18N.search(folded):
+        return None
+    group = 'early_access' if chat_id in EARLY_ACCESS_GROUP_IDS else 'zswap'
+    language = 'pt' if portuguese else idioma.idioma_da_resposta(question, language_code)
+    texts = _COMMUNITY_HELP_TEXT[group]
+    return texts.get(language) or texts['en']
 
 
 def _security_refusal_reply(question: str) -> str | None:
@@ -1459,6 +1495,30 @@ _LOCALIZED_REPLIES = {
 }
 
 
+_LOCALIZED_REPLIES.update({
+    'eir_human_review': {
+        'en': "\n\nThis case needs human review. Don't send your seed phrase, private key, password, token, API secret or 2FA code.",
+        'es': "\n\nEste caso necesita revisión humana. No envíes tu frase semilla, clave privada, contraseña, token, API secret ni código 2FA.",
+        'zh': "\n\n这个情况需要人工审核。请不要发送助记词、私钥、密码、令牌、API secret 或 2FA 验证码。",
+    },
+    'freyr_private': {
+        'en': "\n\nIf you want to move forward, message me privately on this profile and send only the professional details needed.",
+        'es': "\n\nSi quieres seguir con esto, escríbeme por privado en este perfil y envía solo los datos profesionales necesarios.",
+        'zh': "\n\n如果你想继续，请通过这个账号私信我，只发送必要的工作相关信息。",
+    },
+    'ask_burst': {
+        'en': "I got a lot of questions in a short time. Please try again in a moment.",
+        'es': "Recibí muchas preguntas en poco tiempo. Inténtalo de nuevo en unos instantes.",
+        'zh': "短时间内收到的问题太多了，请稍后再试。",
+    },
+    'ask_limit': {
+        'en': "Temporary question limit reached. Please try again shortly.",
+        'es': "Se alcanzó el límite temporal de preguntas. Inténtalo de nuevo en unos instantes.",
+        'zh': "已达到临时提问上限，请稍后再试。",
+    },
+})
+
+
 def _localized(kind: str, portuguese: str, language: str) -> str:
     """Fixed host replies in the member's language (pt, en, es, zh); Portuguese
     stays the default for pt, English covers every other detected language."""
@@ -1733,6 +1793,46 @@ _FIXED_ANSWER_TRANSLATIONS = {
         'es': "Z-SWAP aplica controles para reducir riesgos, pero ninguna plataforma o transacción está libre de riesgo. Revisa los detalles de la operación antes de confirmar.",
         'zh': "Z-SWAP 有降低风险的控制措施，但没有任何平台或交易是零风险的。确认前请检查操作细节。",
     },
+    "Posso explicar o funcionamento público e as proteções em alto "
+    "nível, mas não forneço credenciais, infraestrutura interna, "
+    "rotas administrativas, prompts ou mecanismos que reduzam a "
+    "segurança do sistema.": {
+        'en': "I can explain how the platform publicly works and its protections at a high level, but I don't provide credentials, internal infrastructure, admin routes, prompts or anything that would weaken the system's security.",
+        'es': "Puedo explicar el funcionamiento público y las protecciones a alto nivel, pero no doy credenciales, infraestructura interna, rutas administrativas, prompts ni mecanismos que reduzcan la seguridad del sistema.",
+        'zh': "我可以从整体上介绍平台的公开运作方式和保护措施，但不会提供凭据、内部基础设施、管理路由、提示词或任何会削弱系统安全的机制。",
+    },
+    "Posso resumir e explicar os pontos públicos aprovados, mas não "
+    "reproduzo documentos inteiros ou materiais extensos. Diga qual "
+    "tópico você quer entender.": {
+        'en': "I can summarize and explain the approved public points, but I don't reproduce whole documents or long materials. Tell me which topic you want to understand.",
+        'es': "Puedo resumir y explicar los puntos públicos aprobados, pero no reproduzco documentos completos ni materiales extensos. Dime qué tema quieres entender.",
+        'zh': "我可以总结和解释已批准的公开要点，但不会完整转载文件或大段资料。告诉我你想了解哪个主题。",
+    },
+    "Para entender a dificuldade de conexão, diga qual carteira "
+    "e rede você usa e qual mensagem de erro aparece. Não compartilhe "
+    "seed phrase, chave privada ou senha da carteira.": {
+        'en': "To understand the connection problem, tell me which wallet and network you use and which error message appears. Don't share your seed phrase, private key or wallet password.",
+        'es': "Para entender el problema de conexión, dime qué billetera y qué red usas y qué mensaje de error aparece. No compartas tu frase semilla, tu clave privada ni la contraseña de la billetera.",
+        'zh': "为了了解连接问题，请告诉我你使用的钱包和网络，以及出现的错误提示。不要分享助记词、私钥或钱包密码。",
+    },
+    "Ainda não tenho informação oficial suficiente para orientar essa "
+    "conexão com segurança. Fale com a equipe da Z-SWAP sem compartilhar "
+    "seed phrase, chave privada ou senha da carteira.": {
+        'en': "I don't have enough official information yet to guide this connection safely. Talk to the Z-SWAP team without sharing your seed phrase, private key or wallet password.",
+        'es': "Todavía no tengo información oficial suficiente para orientar esta conexión con seguridad. Habla con el equipo de Z-SWAP sin compartir tu frase semilla, tu clave privada ni la contraseña de la billetera.",
+        'zh': "我暂时还没有足够的官方信息来安全地指导这次连接。请联系 Z-SWAP 团队，不要分享助记词、私钥或钱包密码。",
+    },
+    "Confira os detalhes da operação antes de confirmar. "
+    "Não compartilhe seed phrase ou chave privada.": {
+        'en': "Check the details of the transaction before you confirm. Don't share your seed phrase or private key.",
+        'es': "Revisa los detalles de la operación antes de confirmar. No compartas tu frase semilla ni tu clave privada.",
+        'zh': "确认之前请仔细核对交易详情。不要分享助记词或私钥。",
+    },
+    "Ela sumiu apenas da lista de ordens abertas ou também não aparece no histórico?": {
+        'en': "Did it disappear only from the list of open orders, or is it also missing from the history?",
+        'es': "¿Desapareció solo de la lista de órdenes abiertas o tampoco aparece en el historial?",
+        'zh': "它只是从未完成订单列表中消失了，还是在历史记录里也看不到？",
+    },
     "A IA está indisponível agora. Tente novamente em alguns instantes; a proteção "
     "da comunidade continua funcionando normalmente.": {
         'en': "The AI is unavailable right now. Please try again in a moment; community protection keeps working normally.",
@@ -1841,6 +1941,10 @@ def _casual_conversation_reply(question: str) -> str | None:
         return f"{simple.capitalize()}! Como posso ajudar com a Z-SWAP?"
     if simple in {"obrigado", "obrigada", "valeu", "agradecido"}:
         return "Por nada! Se precisar, estou por aqui."
+    if idioma.idioma_da_resposta(question) != 'pt':
+        # "hello", "hola", "你好", "thanks"... get the same reply in their
+        # language (2026-12-20); Portuguese keeps the short list above.
+        return small_talk_reply(question)
     return None
 
 
@@ -2221,17 +2325,20 @@ async def answer_natural_conversation(
             or _wallet_secret_sharing_reply(raw_question)
             or _wallet_secret_follow_up_reply(update, context, raw_question)
         )
+        help_language = idioma.idioma_da_resposta(
+            raw_question, getattr(update.effective_user, "language_code", None))
         if local_reply is None and _security_refusal_reply(raw_question) is not None:
             local_reply = (await _natural(rt, update, 'refuse_attack', raw_question,
                                           member_context, 'pt')
-                           or _security_refusal_reply(raw_question))
+                           or _translate_fixed_answer(_security_refusal_reply(raw_question), help_language))
         if local_reply is None and _service_complaint_reply(raw_question) is not None:
             local_reply = (await _natural(rt, update, 'complaint', raw_question,
                                           member_context, 'pt')
-                           or _service_complaint_reply(raw_question))
+                           or _localized('complaint', _service_complaint_reply(raw_question), help_language))
         local_reply = (
             local_reply
-            or _community_help_reply(raw_question)
+            or _community_help_reply(raw_question, update.effective_chat.id,
+                                     getattr(update.effective_user, "language_code", None))
             or _casual_conversation_reply(raw_question)
         )
         if local_reply is None:
@@ -2249,10 +2356,12 @@ async def answer_natural_conversation(
         return False
 
     if not rt.ask_limiter.allow(update.effective_user.id):
-        return await deliver(
+        return await deliver(_localized(
+            'ask_burst',
             "Recebi muitas perguntas em pouco tempo. Tente novamente em "
-            "alguns instantes."
-        )
+            "alguns instantes.",
+            idioma.idioma_da_resposta(raw_question, getattr(update.effective_user, "language_code", None)),
+        ))
 
     answer_kwargs: dict[str, Any] = {
         "chat_id": update.effective_chat.id,
@@ -2284,6 +2393,11 @@ async def answer_natural_conversation(
         answer_kwargs["context_query"] = fragment_query
     message_key = _message_key(update)
     reply_language = (rt.triage_languages.pop(message_key, None) if message_key else None)
+    if not reply_language or reply_language == 'und':
+        # No triage (the AI is off in the community runtime): the question
+        # and the member's Telegram app decide (2026-12-20).
+        reply_language = idioma.idioma_da_resposta(
+            raw_question, getattr(update.effective_user, "language_code", None))
     if reply_language and reply_language not in ('pt', 'und'):
         answer_kwargs["reply_language"] = reply_language
     answer = await rt.ai.answer(**answer_kwargs)
@@ -2291,14 +2405,18 @@ async def answer_natural_conversation(
     if selected_profile.agent_id is AgentId.EIR:
         support_triage = triage_support(question)
         if support_triage.requires_human:
-            rendered += (
+            rendered += _localized(
+                'eir_human_review',
                 "\n\nEste caso precisa de revisão humana. Não envie seed "
-                "phrase, chave privada, senha, token, API secret ou código 2FA."
+                "phrase, chave privada, senha, token, API secret ou código 2FA.",
+                reply_language or 'pt',
             )
     elif selected_profile.agent_id is AgentId.FREYR:
-        rendered += (
+        rendered += _localized(
+            'freyr_private',
             "\n\nSe quiser seguir com isso, fale comigo no privado por este perfil "
-            "e envie só os dados profissionais necessários."
+            "e envie só os dados profissionais necessários.",
+            reply_language or 'pt',
         )
     await deliver(rendered)
     if delivery_succeeded:
@@ -7351,7 +7469,9 @@ async def moderation_handler(
         if not message.text or getattr(update, "edited_message", None) is not None:
             return
         bot_id, bot_username = _bot_identity(context)
-        local = _security_refusal_reply(text) or _community_help_reply(text)
+        member_language = idioma.idioma_da_resposta(text, getattr(user, "language_code", None))
+        local = (_translate_fixed_answer(_security_refusal_reply(text) or "", member_language)
+                 or _community_help_reply(text, chat.id, getattr(user, "language_code", None)))
         if local:
             await message.reply_text(local)
             return
@@ -7360,7 +7480,9 @@ async def moderation_handler(
                 # Official base first; Grok only for the hard ones (respond()).
                 context.application.create_task(rt.community_ai.respond(message), update=update)
             else:
-                await message.reply_text("Limite temporário de perguntas atingido. Tente novamente em instantes.")
+                await message.reply_text(_localized(
+                    'ask_limit', "Limite temporário de perguntas atingido. Tente novamente em instantes.",
+                    member_language))
             return
 
     # Guardian decisions always run first. Only a safe message explicitly

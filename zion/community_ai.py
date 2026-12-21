@@ -5,6 +5,11 @@ first (zion/local_answers.py, free). Grok is consulted only for the questions
 the base cannot settle on its own, only in the approved groups, only after the
 member's consent, and inside the daily money cap, a per-member daily quota and
 an in-memory answer cache keyed by the exact prompt (respond()).
+
+The answer comes in the language of the question (pt, en, es, zh). The consent
+notice is a legal text that exists only in Portuguese, so the consultation is
+offered only to questions in Portuguese until the lawyer approves the notice
+in the other languages; a question about a token never reaches Grok.
 """
 from __future__ import annotations
 
@@ -25,7 +30,8 @@ from .agents import AgentId
 from .ai_service import sanitize_for_ai
 from .escalation import XAI_MODEL, XAI_PROVIDER, escalation_status
 from .knowledge_tools import KnowledgeTools
-from .local_answers import HIGH, local_answer, question_is_complex, small_talk_reply
+from . import idioma
+from .local_answers import HIGH, asks_about_token, local_answer, question_is_complex, small_talk_reply
 from .logging_safe import contains_high_confidence_credential
 from .models import OperatingState
 from .provider_budget import ProviderBudgetError
@@ -72,6 +78,14 @@ NO_OFFICIAL_ANSWER = (
     'Ainda não tenho uma resposta oficial pronta para isso. '
     'Se quiser, reformule a pergunta ou fale com a equipe da Z-SWAP.'
 )
+NO_OFFICIAL_ANSWER_I18N = {
+    'pt': NO_OFFICIAL_ANSWER,
+    'en': ("I don't have an official answer ready for that yet. "
+           'You can rephrase the question or talk to the Z-SWAP team.'),
+    'es': ('Todavía no tengo una respuesta oficial lista para eso. '
+           'Si quieres, reformula la pregunta o habla con el equipo de Z-SWAP.'),
+    'zh': '我暂时还没有关于这个问题的官方答案。你可以换个说法再问，或联系 Z-SWAP 团队。',
+}
 # The token and money budgets both refuse with this reason once the UTC day
 # is spent; anything else (stale price, broken accounting) is a fault.
 DAILY_CAP_REASONS = frozenset({'daily_token_cap'})
@@ -94,7 +108,6 @@ TOPICS = {
     'whitelist e BIFROST': r'whitelist|early access|cadastro|bifrost|inscri\w*',
     'Bancada e DCA': r'bancada|dca|autopilot|celeiro',
     'corretoras': r'cex|corretoras?|binance|bybit',
-    'token ZETTA': r'zetta|tokens?',
     'ZION Guardian': r'zion|guardian',
 }
 SENSITIVE = re.compile(
@@ -307,23 +320,25 @@ class CommunityAI:
         if message.from_user is None or message.from_user.is_bot:
             return
         question = extract_question(message)
-        small = small_talk_reply(question)
+        language = idioma.idioma_da_resposta(question, getattr(message.from_user, 'language_code', None))
+        small = small_talk_reply(question, language)
         if small:
             await message.reply_text(small, reply_to_message_id=message.message_id)
             return
         try:
-            local = local_answer(self.knowledge, question)
+            local = local_answer(self.knowledge, question, language=language)
         except Exception as exc:
             logger.warning('Resposta local indisponível | error=%s', type(exc).__name__)
             local = None
         fallback = local.text if local is not None else None
-        # High answers stay local: curated sections, the finite lists and the
-        # investment refusal are all high by construction (local_answers.py).
-        hard = local is None or (local.confidence != HIGH and question_is_complex(question))
+        # High answers stay local: curated sections, the finite lists, the
+        # investment refusal and the token scope reply are all high by
+        # construction (local_answers.py).
+        hard = local is None or (local.confidence != HIGH and question_is_complex(question, language))
         if hard and local is not None and self.economy():
             # Past the daily target only what the base cannot answer goes out.
             hard = False
-        if hard and self._grok_possible(message, question):
+        if hard and self._grok_possible(message, question, language):
             replied = False
             try:
                 consent = self._consent(message.from_user.id)
@@ -342,11 +357,15 @@ class CommunityAI:
                     return
         self.stats['local' if fallback is not None else 'no_answer'] += 1
         await message.reply_text(
-            fallback if fallback is not None else NO_OFFICIAL_ANSWER,
+            fallback if fallback is not None else NO_OFFICIAL_ANSWER_I18N.get(language, NO_OFFICIAL_ANSWER),
             reply_to_message_id=message.message_id,
         )
 
-    def _grok_possible(self, message: Message, question: str) -> bool:
+    def _grok_possible(self, message: Message, question: str, language: str = 'pt') -> bool:
+        # The consent notice exists only in Portuguese (legal text); a token
+        # question is outside the bot's subjects (the owner, 2026-12-20).
+        if language != 'pt' or asks_about_token(question):
+            return False
         if message.forward_origin or message.external_reply or not question_topics(question):
             return False
         try:
@@ -429,8 +448,12 @@ class CommunityAI:
         if message.from_user is None or message.from_user.is_bot:
             return
         question = extract_question(message)
-        # Forwarded messages and quotes are outside the author's opt-in.
-        if not question_topics(question) or message.forward_origin or message.external_reply:
+        language = idioma.idioma_da_resposta(question, getattr(message.from_user, 'language_code', None))
+        # Forwarded messages and quotes are outside the author's opt-in; a
+        # token question is outside the bot's subjects; the consent notice
+        # exists only in Portuguese (legal text), so only Portuguese goes out.
+        if (not question_topics(question) or message.forward_origin or message.external_reply
+                or asks_about_token(question) or language != 'pt'):
             await message.reply_text(LOCAL_ONLY)
             return
         try:

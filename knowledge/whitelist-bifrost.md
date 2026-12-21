@@ -4,6 +4,14 @@ A whitelist do Panteão é a lista de interesse para a venda do Founder Pass da 
 
 A whitelist não é investimento, compra nem reserva de nenhum ativo. Ela também não garante vaga, prioridade ou benefício na venda (cláusula 16.2 dos Termos de Uso).
 
+# Como funciona o Early Access
+
+O Early Access da Z-SWAP é a inscrição na whitelist do Panteão, a lista de interesse para a venda do Founder Pass. A inscrição é feita na página swap-z.com/whitelist: você escolhe um deus, conecta a sua carteira Solana, assina uma mensagem sem custo e confirma o seu e-mail.
+
+Com o e-mail confirmado, você pode entrar no BIFRÖST, o grupo privado do Early Access no Telegram. A venda do Founder Pass ainda não abriu: ela é anunciada primeiro no BIFRÖST e pelo e-mail da inscrição.
+
+O Early Access não é investimento, compra nem reserva de nenhum ativo e não garante vaga, prioridade ou benefício na venda (cláusula 16.2 dos Termos de Uso).
+
 # Como entrar na whitelist
 
 A inscrição é feita na página swap-z.com/whitelist, em 5 etapas:
