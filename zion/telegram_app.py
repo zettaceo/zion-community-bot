@@ -52,8 +52,8 @@ from .providers import KimiCompletionProvider, XaiCompletionProvider
 from .provider_budget import ProviderTokenBudget
 from .runtime_cost import RequestAdmission
 from .escalation import XAI_MODEL, XAI_PROVIDER, build_xai_cost_budget, escalation_status, expiry_issues
-from .community_ai import (CALLBACK_PREFIX, CIRCUIT_SETTING, CommunityAI, community_scope_invalid,
-                           directly_addressed)
+from .community_ai import (CALLBACK_PREFIX, CIRCUIT_SETTING, NO_OFFICIAL_ANSWER, NO_OFFICIAL_ANSWER_I18N,
+                           CommunityAI, community_scope_invalid, directly_addressed)
 from .config import Settings
 from .language_recovery import recover_language
 from .conversation_state import (FragmentWindow, DialogueSummary, bounded_exchanges,
@@ -69,7 +69,7 @@ from .guardian import (
 )
 from .health import HealthService
 from .knowledge import KnowledgeBase
-from .local_answers import small_talk_reply
+from .local_answers import official_answer, small_talk_reply
 from .logging_safe import (
     configure_logging,
     contains_high_confidence_credential,
@@ -731,6 +731,69 @@ def _remember_group_conversation(
     )
 
 
+def _official_group_answer(
+    update: Update,
+    context: ContextTypes.DEFAULT_TYPE,
+    text: str,
+    agent_id: AgentId = AgentId.ZION,
+):
+    """The curated base answer to a loose question in a group, or None.
+
+    The owner, 2026-12-21: in the Z-SWAP group "como faço um swap?" got
+    "no answer ready" and in the BIFRÖST "como funciona ?" got nothing,
+    because a group question reached the bot only when it named it or used a
+    product word. A question the base answers with high confidence (a curated
+    intent, a canonical list or the group's own answer) is now answered.
+    Never a reply to another member, never the search, the fee composer, the
+    advice refusal or the token reply, and never a model.
+    """
+    chat = update.effective_chat
+    if chat is None or chat.type not in {"group", "supergroup"}:
+        return None
+    question = (text or "").strip()
+    if not question or question.startswith("/"):
+        return None
+    message = update.effective_message
+    replied_user = getattr(getattr(message, "reply_to_message", None), "from_user", None)
+    if replied_user is not None:
+        bot_id, _ = _bot_identity(context)
+        author_id = getattr(update.effective_user, "id", None)
+        if getattr(replied_user, "id", None) not in {bot_id, author_id}:
+            return None
+    question_like = _looks_like_conversation_turn(recover_language(question).canonical)
+    language = idioma.idioma_da_resposta(question, getattr(update.effective_user, "language_code", None))
+    return official_answer(
+        runtime(context).knowledge,
+        question,
+        language=language,
+        group=regras.grupo_do_chat(chat.id, chat.type),
+        agent_id=agent_id,
+        statement=not question_like,
+    )
+
+
+def _base_voice_needed(
+    update: Update,
+    context: ContextTypes.DEFAULT_TYPE,
+    question: str,
+    decision: RouteDecision,
+) -> bool:
+    """ZION gives the base answer that no other agent can give here.
+
+    True when no agent claimed the question, or when the agent that did
+    cannot read the section ZION would answer from (the MÍMIR and FREYR
+    do not read every section), so the member never gets "no answer
+    ready" for a question the base answers.
+    """
+    speaker = decision.speaker
+    if speaker is not None and (
+        speaker.agent_id is AgentId.ZION
+        or _official_group_answer(update, context, question, speaker.agent_id) is not None
+    ):
+        return False
+    return _official_group_answer(update, context, question) is not None
+
+
 def natural_conversation_question(
     update: Update,
     context: ContextTypes.DEFAULT_TYPE,
@@ -818,6 +881,7 @@ def natural_conversation_question(
         or interpreted_request
         or recent_follow_up
         or continuing_member
+        or _official_group_answer(update, context, question) is not None
     ):
         return None
 
@@ -1851,6 +1915,12 @@ _FIXED_ANSWER_TRANSLATIONS = {
 }
 
 
+# "how do I swap?" got the Portuguese "no answer ready" (2026-12-21).
+_FIXED_ANSWER_TRANSLATIONS[NO_OFFICIAL_ANSWER] = {
+    language: text for language, text in NO_OFFICIAL_ANSWER_I18N.items() if language != 'pt'
+}
+
+
 def _translate_fixed_answer(text: str, language: str | None) -> str:
     if not language or language in ('pt', 'und'):
         return text
@@ -2208,6 +2278,17 @@ async def answer_natural_conversation(
                 decision = rt.intent_router.accept_ai_fallback(
                     decision,
                     fallback,
+                )
+            if _base_voice_needed(update, context, raw_question, decision):
+                # The base has the answer although no agent's words matched
+                # ("a whitelist garante vaga?"), or the agent that matched
+                # cannot read it: ZION, the community voice, answers.
+                decision = RouteDecision(
+                    intent=ConversationIntent.COMMUNITY,
+                    speaker=DEFAULT_AGENT_REGISTRY.get(AgentId.ZION),
+                    confidence=0.9,
+                    reason="official_base_answer",
+                    handoff_from=decision.handoff_from,
                 )
             if decision.speaker is None:
                 _record_routing_decision(

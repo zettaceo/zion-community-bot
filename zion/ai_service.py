@@ -882,7 +882,7 @@ class AIService:
             # No model in this runtime: answer from the reviewed sections
             # themselves (zion/local_answers.py) instead of "não consigo".
             local = local_answer(self.knowledge, safe_question, agent_id=selected_agent,
-                                 language=answer_language)
+                                 language=answer_language, group=regras.grupo_do_chat(chat_id))
             if local is not None:
                 self._record_ai_event(
                     chat_id=chat_id,

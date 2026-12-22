@@ -63,7 +63,69 @@ MAX_REPLY_CHARS = 900
 BROAD_INTENTS = frozenset({
     'whitelist_what', 'bifrost_what', 'zion_what', 'zswap_what', 'custody', 'safety',
     'official_channels', 'founder_pass', 'plans', 'bancada', 'launch_when', 'early_access_what',
+    'live_status', 'swap_how', 'zswap_how',
 })
+
+# The platform has not opened to the public (2026-12-21): an answer about how
+# the product works carries the reviewed launch answer with it, first (True)
+# or after (False). Without that section the answer is not given at all.
+LAUNCH_HEADING = 'Quando a Z-SWAP lança'
+_WITH_STATUS = {'swap_how': True, 'zswap_how': False}
+
+# A loose "como funciona?" in a community group is about that group
+# (2026-12-21): the BIFRÖST is the Early Access group, the other is Z-SWAP's.
+# Whole-message patterns only, so a longer question keeps its own reading.
+_GENERIC_QUESTIONS: dict[str, dict[str, re.Pattern[str]]] = {
+    # A leading "¿" or "..." does not change the question.
+    kind: {language: re.compile(r'^[\W_]*' + pattern.removeprefix('^')) for language, pattern in patterns.items()}
+    for kind, patterns in {
+        'what': {
+            'pt': r'^(?:e |mas |entao |gente,? |pessoal,? |galera,? |oi,? |ola,? |opa,? )?'
+                  r'(?:como (?:e que |que )?(?:isso |isto |aqui |esse grupo |este grupo |o grupo |tudo )?funciona'
+                  r'(?: isso| aqui| isso aqui| esse grupo| este grupo| o grupo| tudo)?|'
+                  r'o que (?:e|eh) isso aqui|do que se trata(?: (?:esse|este) grupo| aqui)?|'
+                  r'me explica como funciona)\W*$',
+            'en': r'^(?:so |and |ok,? |hi,? |hey,? )?(?:how does (?:it|this|this group|the group|everything|this all) '
+                  r"work|how (?:do|does) (?:this|it) work|how it works|what is this (?:group|place)|"
+                  r"what'?s this (?:group|place|about))\W*$",
+            'es': r'^(?:y |entonces |hola,? )?(?:como funciona(?: esto| esto aqui| aqui| el grupo| todo)?|'
+                  r'de que se trata(?: esto| este grupo)?)\W*$',
+            'zh': r'^(?:这个|这里|请问)?(?:怎么运作|如何运作|是怎么运作的|怎么用|怎么玩|这是干什么的)[？?！!。.]*$',
+        },
+        'join': {
+            'pt': r'^(?:e |mas |entao |gente,? |pessoal,? |oi,? |ola,? )?(?:como (?:eu )?(?:participo|faco parte|'
+                  r'faco (?:pra|para) participar|entro|comeco|posso participar)|por onde (?:eu )?comeco|'
+                  r'quero participar)\W*$',
+            'en': r'^(?:so |and |hi,? |hey,? )?(?:how (?:do|can) i (?:join|participate|take part|get started|start|'
+                  r'get in)|where do i start|i want to (?:join|participate))\W*$',
+            'es': r'^(?:y |hola,? )?(?:como (?:participo|me uno|empiezo|entro|puedo participar)|'
+                  r'por donde empiezo|quiero participar)\W*$',
+            'zh': r'^(?:请问)?(?:怎么参与|如何参与|怎么加入|如何加入|怎么开始|从哪开始)[？?！!。.]*$',
+        },
+        'next': {
+            'pt': r'^(?:e |mas |entao |gente,? |pessoal,? |oi,? )?(?:e agora,? o que (?:eu )?(?:faco|tenho que fazer|'
+                  r'preciso fazer|devo fazer)|o que (?:eu )?(?:faco|tenho que fazer|preciso fazer|devo fazer) agora|'
+                  r'o que (?:eu )?(?:tenho|preciso) (?:que |de )?fazer|qual (?:e )?o proximo passo|proximo passo)\W*$',
+            'en': r"^(?:so |and |ok,? )?(?:what now|what do i do now|what should i do(?: now| next)?|"
+                  r"what'?s (?:the )?next step|what do i (?:have|need) to do)\W*$",
+            'es': r'^(?:y |ok,? )?(?:y ahora,? que hago|que hago ahora|que tengo que hacer|'
+                  r'cual es el (?:siguiente|proximo) paso|siguiente paso)\W*$',
+            'zh': r'^(?:那)?(?:现在怎么办|接下来怎么办|下一步是什么|下一步怎么做|我该做什么|我要做什么)[？?！!。.]*$',
+        },
+    }.items()
+}
+_GROUP_GENERIC_INTENT = {
+    regras.GRUPO_BIFROST: {'what': 'early_access_what', 'join': 'early_access_what', 'next': 'sale_when'},
+    regras.GRUPO_ZSWAP: {'what': 'zswap_how', 'join': 'whitelist_join', 'next': 'whitelist_join'},
+}
+# A statement with no question in it ("não recebi o e-mail") is still asked
+# for, in a group, when it reports one of these problems, and names what it
+# is about: "o link não abre" alone may be any link.
+_PROBLEM_INTENTS = frozenset({'email_missing', 'telegram_link', 'bifrost_refused'})
+_PROBLEM_SUBJECT = re.compile(
+    r'\b(?:whitelist|lista branca|bifrost|telegram|grupo|group|convite|invite|inscri\w*|cadastr\w*|sign ?up|'
+    r'confirma\w*|e-?mail|email|correo|founder|early access|acesso antecipado|acceso anticipado|enlace)\b|'
+    r'白名单|电报|群|邀请|报名|确认|邮件|邮箱')
 
 
 @dataclass(frozen=True, slots=True)
@@ -331,6 +393,29 @@ _FEE_COMPARISON = {
     'zh': re.compile(r'便宜|贵|其他|别的|竞争|对比|比较|相比'),
 }
 
+# Other platforms and services (2026-12-21): "a binance já funciona?" and
+# "como faço swap na uniswap?" are not about Z-SWAP, so the launch and swap
+# answers stay out of them.
+_OTHER_PLATFORMS = (r'uniswap|pancake\w*|sushi\w*|jupiter|raydium|orca|1inch|binance|coinbase|metamask|phantom|'
+                    r'okx|bybit|kucoin|curve|matcha|paraswap|trust ?wallet|rabby|solflare|backpack|pix|banco|'
+                    r'nubank|mercado ?pago|mercado bitcoin|foxbit')
+# A generic noun is Z-SWAP's unless another name follows it ("o app do banco").
+_OURS = r'(?! d[aeo]s? (?!z ?-?swap\b))'
+_LIVE_PT = (r'(?:lancou|lancaram|abriu|abriram|saiu|esta no ar|ta no ar|esta funcionando|ta funcionando|funciona|'
+            r'da (?:pra|para) usar|posso usar|consigo usar|posso (?:fazer|testar)|esta disponivel|ta disponivel|'
+            r'esta liberad\w*|ta liberad\w*|esta abert[oa]|ta abert[oa])')
+_SUBJECT_PT = (r'\b(?:z ?-?swap|swap|ponte|bridge|(?:plataforma|site|app|aplicativo|sistema|projeto|terminal)'
+               + _OURS + r')\b')
+_WHEN_USE_PT = (r'quando (?:eu )?(?:posso|vou poder|da (?:pra|para)|consigo|poderei|podemos|poderemos) '
+                r'(?:comecar a )?usar')
+_OPEN_PT = r'^[\W_]*(?:e |mas |entao |gente,? |pessoal,? |galera,? )?'
+_LIVE_ES = (r'(?:lanzo|lanzaron|abrio|abrieron|salio|esta (?:disponible|funcionando|en linea|abiert[oa])|funciona|'
+            r'se puede usar|puedo usar)')
+_SUBJECT_ES = (r'\b(?:z ?-?swap|swap|puente|bridge|(?:plataforma|app|aplicacion|sitio|proyecto)'
+               r'(?! de (?!z ?-?swap\b)))\b')
+_SUBJECT_EN = (r'\b(?:z ?-?swap|the platform|the app|the site|the website|the swap|swaps?|the bridge|the project|'
+               r'the terminal)\b')
+
 # (name, pattern over the folded question, approved heading[, focus]). First
 # match wins, so narrow intents come before broad ones. A focus keeps only the
 # paragraphs of a shared section that talk about the asked thing.
@@ -359,6 +444,22 @@ INTENTS: tuple[tuple[str, re.Pattern[str], str, re.Pattern[str] | None], ...] = 
         ('launch_when',
          r'\bquando\b.{0,30}\b(?:lanca\w*|lancamento|abre|abrira|vai abrir|comeca|estreia|sai|vai sair)\b|'
          r'\bdata (?:de|do) lancamento\b|\bwhen\b.{0,20}\b(?:launch|open|release)\b',
+         'Quando a Z-SWAP lança'),
+        # "já lançou?", "está no ar?", "já posso usar?" (2026-12-21): the same
+        # launch answer. Never about the whitelist or the group, which are
+        # open, so those words keep their own answers.
+        ('live_status',
+         r'^(?!.*\b(?:whitelist|lista branca|early access|acesso antecipado|bifrost|founder|inscri\w*|'
+         r'cadastr\w*|venda|mint|panteao|carteira|wallet|e-?mail|email|link|convite|telegram|grupo|'
+         + _OTHER_PLATFORMS + r')\b)(?:'
+         # the whole message: "já lançou?", "está no ar?", "quando posso usar?", "tem data?"
+         + _OPEN_PT + r'(?:ja|ainda nao) ' + _LIVE_PT + r'(?: (?:ai|aqui|ja|ainda))?\W*$|'
+         + _OPEN_PT + r'(?:ja )?(?:esta|ta) no ar\W*$|'
+         + _OPEN_PT + _WHEN_USE_PT + r'\W*$|'
+         + _OPEN_PT + r'(?:ja )?tem data(?: definida| marcada| prevista)?\W*$|'
+         # or about Z-SWAP: "a plataforma já funciona?", "o swap já está disponível?"
+         r'(?=.*' + _SUBJECT_PT + r').*(?:\bja ' + _LIVE_PT + r'\b|\b(?:esta|ta|estao) (?:disponive(?:l|is)|'
+         r'liberad\w*|funcionando|no ar|abert[oa])\b|\b' + _WHEN_USE_PT + r'\b))',
          'Quando a Z-SWAP lança'),
         ('email_missing',
          r'\bnao (?:recebi|chegou|veio|achei|encontrei)\b.{0,40}\b(?:e-?mail|email|link|confirmacao)\b|'
@@ -408,6 +509,17 @@ INTENTS: tuple[tuple[str, re.Pattern[str], str, re.Pattern[str] | None], ...] = 
          r'\b(?:carteira|wallet|phantom|metamask|rabby)\b|'
          r'\b(?:carteira|wallet|phantom|metamask|rabby)\b.{0,25}\bnao (?:conecta|conectou|liga|abre)\b',
          'Como conectar a carteira'),
+        # "como faço um swap?" went to MÍMIR with "no answer ready" (2026-12-21):
+        # how a swap or a bridge works, after the launch answer (_WITH_STATUS).
+        # "z-swap" and "zswap" are the product, not a swap.
+        ('swap_how',
+         r'^(?!.*\b(?:' + _OTHER_PLATFORMS + r')\b).*?(?:'
+         r'\b(?:como|onde|quero|posso|da (?:pra|para)|tem como|consigo|ensina\w*|explica\w*|me mostra)\b.{0,30}'
+         r'(?:(?<!z-)(?<!z )\bswap(?:s|ar|par|pear|ear)?\b|\bbridges?\b|\bpontes?\b|'
+         r'\btroc\w* (?:de |uma |um |as |os |minhas? |meus? )?(?:cripto\w*|moedas?|tokens?|ativos?|sol|eth|btc|'
+         r'usdt|usdc|bnb|pol|matic|avax|arb)\b)|'
+         r'(?<!z-)(?<!z )\b(?:swap|troca|ponte|bridge)\b.{0,15}\bfunciona\w*\b)',
+         'Swaps e pontes'),
         ('early_access_what',
          r'\b(?:o que|que|como funciona\w*|pra que serve|para que serve|explica\w*)\b.{0,20}'
          r'\b(?:early access|acesso antecipado)\b|^(?:o )?(?:early access|acesso antecipado)\W*$',
@@ -428,6 +540,13 @@ INTENTS: tuple[tuple[str, re.Pattern[str], str, re.Pattern[str] | None], ...] = 
         ('custody',
          r'\b(?:guarda\w*|custod\w*|fica com|tem acesso)\b.{0,30}\b(?:meus? |minhas? |os |as )?'
          r'(?:fundos|dinheiro|cripto\w*|moedas|chaves?|seed|saldo)\b|\b(?:e|eh|nao) custodial\b',
+         'O que é a Z-SWAP?'),
+        # "como funciona a z-swap?": what it is, then the launch answer.
+        ('zswap_how',
+         r'\bcomo (?:e que |que )?funciona (?:a )?z ?-?swap\b|\bcomo (?:e que |que )?(?:a )?z ?-?swap funciona\b|'
+         r'\bo que (?:a )?z ?-?swap faz\b|\b(?:pra|para) que serve (?:a )?z ?-?swap\b|'
+         r'\bcomo (?:eu )?(?:faco|posso|consigo|vou) (?:pra |para )?usar (?:a |o )?'
+         r'(?:z ?-?swap|(?:plataforma|site|app|aplicativo)' + _OURS + r')\b',
          'O que é a Z-SWAP?'),
         ('zswap_what',
          r'\b(?:o que|que) (?:e|eh) (?:a )?z ?-?swap\b|\bwhat is (?:the )?z ?-?swap\b|\bque es z ?-?swap\b',
@@ -452,6 +571,7 @@ INTENTS: tuple[tuple[str, re.Pattern[str], str, re.Pattern[str] | None], ...] = 
         ('bancada', r'\b(?:bancada|laboratorio|workbench)\b', 'Laboratório / Bancada'),
     )
 )
+_INTENT_HEADINGS = {name: heading for name, _pattern, heading, _focus in INTENTS}
 
 # The same intents asked in English, Spanish or Chinese (2026-12-20). A
 # question first tries the patterns of its own language, then the others; the
@@ -500,6 +620,33 @@ _INTENTS_I18N: dict[str, dict[str, str]] = {
         'es': r'\bcuando\b.{0,30}\b(?:lanza\w*|lanzamiento|abre|abrira|va a abrir|empieza|comienza|sale|saldra|'
               r'estrena)\b|\bfecha de lanzamiento\b',
         'zh': r'(?:什么时候|何时|哪天|多久).{0,20}(?:上线|推出|发布|开放|启动|开始|正式)|(?:上线|发布|推出)(?:时间|日期)',
+    },
+    'live_status': {
+        'en': r'^(?!.*\b(?:whitelist|early access|bifrost|founder|sale|mint|sign ?up|wallet|e-?mail|email|link|'
+              r'invite|telegram|group|' + _OTHER_PLATFORMS + r')\b)(?:'
+              r'[\W_]*(?:so |and |ok,? )?(?:is it|is this|are we|are you) (?:already )?(?:live|launched|out|online)'
+              r'(?: yet| now| already)?\W*$|'
+              r'[\W_]*(?:so |and )?(?:has|did) (?:it|this) (?:already )?(?:launch(?:ed)?|go live|gone live|'
+              r'release[ds]?|open(?:ed)?)(?: yet)?\W*$|'
+              r'[\W_]*(?:so |and )?can (?:i|we) (?:already )?use it(?: yet| now| already)?\W*$|'
+              r'[\W_]*(?:so |and )?when can (?:i|we) (?:start )?us(?:e|ing) it\W*$|'
+              r'[\W_]*(?:so |and )?is there a (?:launch )?date(?: yet)?\W*$|'
+              r'.*\bis there a launch date\b|'
+              r'(?=.*' + _SUBJECT_EN + r').*(?:\b(?:is|are|has|did)\b.{0,25}\b(?:live|launched|out|available|open|'
+              r'working|online|released|up and running)\b|\bcan (?:i|we) (?:already )?(?:use|try)\b|'
+              r'\bwhen can (?:i|we) (?:start )?us(?:e|ing)\b))',
+        'es': r'^(?!.*\b(?:whitelist|lista blanca|early access|acceso anticipado|bifrost|founder|venta|mint|'
+              r'inscrip\w*|registr\w*|billetera|cartera|wallet|correo|e-?mail|enlace|link|invitacion|telegram|'
+              r'grupo|' + _OTHER_PLATFORMS + r')\b)(?:'
+              r'[\W_]*(?:y |entonces |pues )?ya ' + _LIVE_ES + r'\W*$|'
+              r'[\W_]*(?:y |entonces )?(?:ya )?hay fecha\W*$|'
+              r'[\W_]*(?:y |entonces )?cuando (?:puedo|podre|podemos|se puede) usar(?:lo|la)?\W*$|'
+              r'(?=.*' + _SUBJECT_ES + r').*(?:\bya ' + _LIVE_ES + r'\b|\b(?:esta|estan) (?:disponibles?|'
+              r'funcionando|en linea|abiert[oa]s?)\b|\bcuando (?:puedo|podre|podemos|se puede) usar\b))',
+        'zh': r'^(?!.*(?:白名单|抢先体验|早期访问|bifrost|founder|发售|开售|报名|钱包|邮件|链接|邀请|电报|群|币安|'
+              r'binance|uniswap|okx))(?:z ?-?swap|平台|网站|这个平台|这个|app|应用|项目)?\s*(?:已经|现在)?'
+              r'(?:上线了吗|上线了没有?|能用了吗|可以用了吗|现在能用吗|开放了吗|发布了吗|什么时候能用|什么时候可以用|'
+              r'有日期吗)[？?！!。.\s]*$',
     },
     'email_missing': {
         'en': r"\b(?:didn'?t|did not|haven'?t|have not|never|no)\b.{0,20}\b(?:get|got|receive\w*|arriv\w*|find|"
@@ -604,6 +751,19 @@ _INTENTS_I18N: dict[str, dict[str, str]] = {
         'zh': r'(?:连接|连不上|无法连接|连接不上|绑定).{0,10}(?:钱包|phantom|metamask)|'
               r'钱包.{0,10}(?:连接|连不上|无法连接|连接不上)',
     },
+    'swap_how': {
+        'en': r'^(?!.*\b(?:' + _OTHER_PLATFORMS + r')\b).*?(?:'
+              r'\b(?:how|where|can i|want to|show me|explain)\b.{0,30}(?:(?<!z-)(?<!z )\bswap(?:s|ping|ped)?\b|'
+              r'\bbridg\w*\b|\b(?:exchange|convert|trade) (?:my )?(?:crypto\w*|coins?|tokens?|assets?)\b)|'
+              r'(?<!z-)(?<!z )\b(?:swaps?|swapping|bridg\w*)\b.{0,20}\bwork\w*\b)',
+        'es': r'^(?!.*\b(?:' + _OTHER_PLATFORMS + r')\b).*?(?:'
+              r'\b(?:como|donde|puedo|quiero|explica\w*)\b.{0,30}(?:(?<!z-)(?<!z )\bswap\w*\b|\bpuentes?\b|'
+              r'\bbridge\b|\b(?:cambi\w*|intercambi\w*|convert\w*) (?:mis |de )?(?:cripto\w*|monedas?|tokens?|'
+              r'activos?)\b)|(?<!z-)(?<!z )\b(?:swap|intercambio|puente)\b.{0,15}\bfunciona\w*\b)',
+        'zh': r'^(?!.*(?:uniswap|币安|binance|okx|欧易|pancake|metamask|phantom)).*?(?:'
+              r'(?:怎么|如何|怎样|在哪).{0,10}(?:兑换|换币|交换代币|swap|跨链|桥接)|'
+              r'(?:兑换|换币|swap|跨链|桥接).{0,8}(?:怎么|如何|怎样|运作|操作))',
+    },
     'early_access_what': {
         'en': r'\b(?:what|how does|how do|explain)\b.{0,20}\bearly access\b|\bearly access\b.{0,20}'
               r'\b(?:work|works|mean|about)\b|^(?:the )?early access\W*$',
@@ -640,6 +800,13 @@ _INTENTS_I18N: dict[str, dict[str, str]] = {
               r'monedas|claves?|llaves?|seed|saldo)\b|\b(?:es|no es) custodi\w*\b|\bno custodi\w*\b',
         'zh': r'(?:托管|保管|掌控|控制|拿着|接触).{0,10}(?:资金|钱|资产|私钥|助记词)|非托管|是否托管|托管吗|'
               r'是托管的|托管的吗|托管式|托管型|托管平台',
+    },
+    'zswap_how': {
+        'en': r'\bhow does z ?-?swap work\b|\bhow z ?-?swap works\b|'
+              r'\bhow (?:do|can) i use (?:the )?(?:platform|z ?-?swap|site|app)\b',
+        'es': r'\bcomo funciona z ?-?swap\b|'
+              r'\bcomo (?:uso|puedo usar|se usa) (?:la )?(?:z ?-?swap|(?:plataforma|app)(?! de (?!z ?-?swap\b)))\b',
+        'zh': r'z ?-?swap.{0,6}(?:怎么运作|如何运作|是怎么运作的|怎么用)',
     },
     'zswap_what': {
         'en': r'\bwhat is (?:the )?z ?-?swap\b|\bwhat does z ?-?swap do\b|\btell me about z ?-?swap\b',
@@ -914,14 +1081,62 @@ def _intent_matches(name: str, pattern: re.Pattern[str], folded: str, language: 
     return any(candidate.search(folded) for candidate in others)
 
 
+def _with_launch_status(knowledge, headings, text: str, chunk, language: str,
+                        *, status_first: bool) -> tuple[str, tuple[str, ...]] | None:
+    """A product answer joined to the reviewed launch answer, or None."""
+    status_chunk = headings.get(fold(LAUNCH_HEADING))
+    if status_chunk is None:
+        return None
+    status = _answer_from(knowledge, status_chunk, language)
+    if status is None:
+        return None
+    parts = (status, text) if status_first else (text, status)
+    joined = '\n\n'.join(parts)
+    if len(joined) > MAX_REPLY_CHARS:
+        # Both halves or neither: the swap answer never goes out without the
+        # launch answer, nor cut in the middle.
+        return None
+    return joined, (chunk.heading, status_chunk.heading)
+
+
+def _intent_answer(knowledge, headings, name: str, heading: str, focus, language: str):
+    """(text, headings) of one intent in the reply language, or None."""
+    chunk = headings.get(fold(heading))
+    if chunk is None:
+        return None
+    text = _answer_from(knowledge, chunk, language, focus)
+    if text is None:
+        return None
+    if name in _WITH_STATUS:
+        return _with_launch_status(knowledge, headings, text, chunk, language,
+                                   status_first=_WITH_STATUS[name])
+    return text, (chunk.heading,)
+
+
+def _generic_group_intent(folded: str, group: str | None) -> str | None:
+    """The intent a loose "como funciona?" has in this group, or None."""
+    intents = _GROUP_GENERIC_INTENT.get(group or '')
+    if intents is None:
+        return None
+    for kind, patterns in _GENERIC_QUESTIONS.items():
+        if any(pattern.search(folded) for pattern in patterns.values()):
+            return intents[kind]
+    return None
+
+
 def local_answer(knowledge, question: str, *, agent_id: AgentId | str = AgentId.ZION,
-                 language: str | None = None, group: str | None = None) -> LocalAnswer | None:
+                 language: str | None = None, group: str | None = None,
+                 strict: bool = False) -> LocalAnswer | None:
     """The best approved answer the bot can give for free, or None.
 
     ``language`` is the reply language when the caller already knows it (the
     member's Telegram app, a triage); otherwise the question decides.
     ``group`` (regras.grupo_do_chat) is where the question was asked; with
-    it, "quais são as regras?" gets that group's rules (2026-12-21).
+    it, "quais são as regras?" gets that group's rules (2026-12-21) and a
+    loose "como funciona?" gets that group's answer.
+    ``strict`` keeps only the curated answers (lists, intents, the group's
+    answer): no refusal, scope reply, rules, fee composer or search. It is
+    what a group question gets without being addressed to the bot.
     """
     try:
         agent = agent_id if isinstance(agent_id, AgentId) else AgentId(str(agent_id).strip().lower())
@@ -932,11 +1147,13 @@ def local_answer(knowledge, question: str, *, agent_id: AgentId | str = AgentId.
     if not re.search(r'[^\W_]', folded):
         return None
     if _ADVICE.search(folded) or (lang != 'pt' and _ADVICE_I18N.search(folded)):
-        return LocalAnswer(advice_refusal(lang), HIGH, 'refusal', language=lang)
+        return None if strict else LocalAnswer(advice_refusal(lang), HIGH, 'refusal', language=lang)
     if asks_about_token(question):
-        return LocalAnswer(token_scope_reply(lang), HIGH, 'scope:token', language=lang)
+        return None if strict else LocalAnswer(token_scope_reply(lang), HIGH, 'scope:token', language=lang)
     rules_request = regras.pergunta_sobre_regras(question) if group is not None else None
     if rules_request is not None:
+        if strict:
+            return None
         rules_language = rules_request.idioma or lang
         return LocalAnswer(regras.resposta_de_regras(rules_request, group, rules_language), HIGH,
                            f'rules:{rules_request.alvo}', language=rules_language)
@@ -953,16 +1170,22 @@ def local_answer(knowledge, question: str, *, agent_id: AgentId | str = AgentId.
         for name, pattern, heading, focus in INTENTS:
             if not _intent_matches(name, pattern, folded, lang, own=own):
                 continue
-            chunk = headings.get(fold(heading))
-            if chunk is None:
-                continue
             if focus is not None and lang != 'pt':
                 focus = _FOCUS_I18N.get(name, {}).get(lang)
-            text = _answer_from(knowledge, chunk, lang, focus)
-            if text is None:
+            found = _intent_answer(knowledge, headings, name, heading, focus, lang)
+            if found is None:
                 continue
             confidence = MEDIUM if complex_question and name in BROAD_INTENTS else HIGH
-            return LocalAnswer(text, confidence, f'intent:{name}', (chunk.heading,), lang)
+            return LocalAnswer(found[0], confidence, f'intent:{name}', found[1], lang)
+
+    generic = _generic_group_intent(folded, group)
+    if generic is not None:
+        found = _intent_answer(knowledge, headings, generic, _INTENT_HEADINGS[generic], None, lang)
+        if found is not None:
+            return LocalAnswer(found[0], HIGH, f'group:{generic}', found[1], lang)
+
+    if strict:
+        return None
 
     fee_question = (_FEE.search(folded) and not _FEE_OTHER_TOPIC.search(folded)) if lang == 'pt' else (
         (_FEE.search(folded) or _FEE_I18N.search(folded))
@@ -993,6 +1216,28 @@ def local_answer(knowledge, question: str, *, agent_id: AgentId | str = AgentId.
         if text is not None:
             return LocalAnswer(text, HIGH if strong else MEDIUM, 'retrieval', (chunk.heading,))
     return None
+
+
+def official_answer(knowledge, question: str, *, language: str | None = None, group: str | None = None,
+                    agent_id: AgentId | str = AgentId.ZION, statement: bool = False) -> LocalAnswer | None:
+    """The curated, high-confidence answer to a loose question in a group, or None.
+
+    Before 2026-12-21 a group question reached the bot only when it named it,
+    replied to it or used a product word, so "como funciona?", "a whitelist é
+    grátis?" and "já lançou?" met silence although the base answers them.
+    A ``statement`` (no question in it) counts only when it reports a problem
+    the base has the steps for ("não recebi o e-mail").
+    """
+    found = local_answer(knowledge, question, agent_id=agent_id, language=language,
+                         group=group, strict=True)
+    if found is None or found.confidence != HIGH:
+        return None
+    intent = found.source.split(':', 1)[-1]
+    if intent in _PROBLEM_INTENTS and not _PROBLEM_SUBJECT.search(fold(question)):
+        return None
+    if statement and intent not in _PROBLEM_INTENTS:
+        return None
+    return found
 
 
 def fee_overview_reply(official_context: str, question: str, language: str) -> str | None:
