@@ -591,15 +591,15 @@ class CommunityLanguageTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(replies, [TOKEN_SCOPE_REPLY['en']])
         self.assertEqual(self.posts(), [])
 
-    async def test_grok_is_possible_only_for_a_portuguese_question_off_the_token(self):
+    async def test_ai_is_possible_only_for_a_portuguese_question_off_the_token(self):
         hard = community.HARD
-        self.assertTrue(self.app._grok_possible(community.msg(text=hard), hard, 'pt'))
+        self.assertTrue(self.app._ai_possible(community.msg(text=hard), hard, 'pt'))
         for language in ('en', 'es', 'zh'):
             with self.subTest(language=language):
-                self.assertFalse(self.app._grok_possible(community.msg(text=hard), hard, language))
+                self.assertFalse(self.app._ai_possible(community.msg(text=hard), hard, language))
         token = '/ask o token ZETTA vai ter taxa menor no swap?'
         self.assertTrue(question_topics(token))
-        self.assertFalse(self.app._grok_possible(community.msg(text=token), token, 'pt'))
+        self.assertFalse(self.app._ai_possible(community.msg(text=token), token, 'pt'))
 
     async def test_the_ask_command_keeps_a_token_question_local(self):
         self.seed_pilot_consent()

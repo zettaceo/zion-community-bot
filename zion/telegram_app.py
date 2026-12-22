@@ -48,10 +48,12 @@ from . import idioma, partnership_lead, regras
 from .response_guard import HANDOFF_CAPABILITY, HANDOFF_DONE_CAPABILITY, offers_human_handoff
 from .triage import SCAM_OUTREACH, decide_action
 from .provider_secrets import ProviderSecretStore
-from .providers import KimiCompletionProvider, XaiCompletionProvider
+from .providers import KimiCompletionProvider, MistralEuCompletionProvider, XaiCompletionProvider
 from .provider_budget import ProviderTokenBudget
 from .runtime_cost import RequestAdmission
-from .escalation import XAI_MODEL, XAI_PROVIDER, build_xai_cost_budget, escalation_status, expiry_issues
+from .escalation import (MISTRAL_COMMUNITY_MODEL, MISTRAL_PROVIDER, XAI_MODEL, XAI_PROVIDER,
+                         build_community_cost_budget, community_expiry_issues, expiry_issues,
+                         mistral_community_status, xai_status)
 from .community_ai import (CALLBACK_PREFIX, CIRCUIT_SETTING, NO_OFFICIAL_ANSWER, NO_OFFICIAL_ANSWER_I18N,
                            CommunityAI, community_scope_invalid, directly_addressed)
 from .config import Settings
@@ -244,9 +246,14 @@ class Runtime:
                 self.knowledge,
                 self.secret_store,
             )
-            self.escalation_status = escalation_status(settings, escalation_store)
+            # The community consultation (zion/community_ai.py): Grok gated by
+            # xai_status() (not by the retired MISTRAL_MODEL baseline) and the
+            # EU Mistral gated by mistral_community_status(), re-checked before
+            # every request; one shared ledger for both (2026-12-21).
+            self.escalation_status = xai_status(settings, escalation_store)
             self.xai_secret_store = escalation_store
             xai_provider = None
+            mistral_provider = None
             admission = None
             if self.escalation_status == 'active' and re.fullmatch(
                 r'[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}', settings.xai_zdr_team_id,
@@ -255,16 +262,26 @@ class Runtime:
                     escalation_store, model=XAI_MODEL, zdr_team_id=settings.xai_zdr_team_id,
                     zdr_failure=lambda: self.db.set_setting(CIRCUIT_SETTING, 'open'),
                 )
+            self.mistral_community_status = mistral_community_status(settings, self.secret_store)
+            if self.mistral_community_status == 'active':
+                mistral_store = self.secret_store
+                mistral_provider = MistralEuCompletionProvider(
+                    mistral_store, model=MISTRAL_COMMUNITY_MODEL,
+                    enabled=lambda: mistral_community_status(settings, mistral_store) == 'active',
+                )
+            if xai_provider is not None or mistral_provider is not None:
                 cap = max(0, settings.ai_daily_token_budget)
                 admission = RequestAdmission(
                     ProviderTokenBudget(
                         self.db, daily_limit=cap,
-                        provider_limits={XAI_PROVIDER: cap}, model_limits={XAI_MODEL: cap},
+                        provider_limits={MISTRAL_PROVIDER: cap, XAI_PROVIDER: cap},
+                        model_limits={MISTRAL_COMMUNITY_MODEL: cap, XAI_MODEL: cap},
                     ),
-                    build_xai_cost_budget(settings, self.db),
+                    build_community_cost_budget(settings, self.db),
                 )
             self.community_ai = CommunityAI(
                 self.db, settings, self.knowledge, escalation_store, xai_provider, admission,
+                mistral=mistral_provider,
             )
             self.community_ai.retire_old_notices(time.time())
             self.health = HealthService(
@@ -1916,6 +1933,13 @@ _FIXED_ANSWER_TRANSLATIONS = {
 
 
 # "how do I swap?" got the Portuguese "no answer ready" (2026-12-21).
+# The two answers of the base service that mean "the base has nothing ready".
+_LOOSE_NO_ANSWER = frozenset({
+    NO_OFFICIAL_ANSWER,
+    "Ainda não tenho informação oficial suficiente para responder isso com segurança. "
+    "Se quiser, reformule a pergunta ou fale com a equipe da Z-SWAP.",
+})
+
 _FIXED_ANSWER_TRANSLATIONS[NO_OFFICIAL_ANSWER] = {
     language: text for language, text in NO_OFFICIAL_ANSWER_I18N.items() if language != 'pt'
 }
@@ -2056,6 +2080,25 @@ def community_spend_issues(settings, community) -> list[str]:
         if reachable < community.daily_target_micro_usd():
             issues.append("community_xai_token_cap_below_target")
     return issues
+
+def community_health_issues(rt) -> list[str]:
+    """The community consultation's part of the operational alerts.
+
+    Only an AI the owner turned on that cannot run is a problem; both off
+    (the default) is a decision, not an alert (2026-12-21). Expiring prices
+    and approvals of the AIs that are on, and the money signals, follow.
+    """
+    issues: list[str] = []
+    community = rt.community_ai
+    if rt.settings.ai_enabled and rt.settings.xai_escalation_enabled and not community._grok_ready():
+        issues.append("community_xai_not_ready")
+    if (rt.settings.ai_enabled and rt.settings.mistral_community_enabled
+            and not community._mistral_ready()):
+        issues.append("community_mistral_not_ready")
+    issues.extend(community_expiry_issues(rt.settings))
+    issues.extend(community_spend_issues(rt.settings, community))
+    return issues
+
 
 def _routing_inbound(
     update: Update,
@@ -2492,6 +2535,19 @@ async def answer_natural_conversation(
         answer_kwargs["reply_language"] = reply_language
     answer = await rt.ai.answer(**answer_kwargs)
     rendered = telegram_ai_reply_text(_translate_fixed_answer(answer.text, reply_language))
+    if hasattr(rt, "community_ai") and (answer.text or "").strip() in _LOOSE_NO_ANSWER:
+        # The base has no answer, whichever of the team was routed: a member
+        # who accepted notice 1.1 (which names the four) gets the community
+        # AI; one who did not, once in a while, the hint to mention ZION
+        # (zion/community_ai.py answer_loose(), 2026-12-21).
+        try:
+            loose = await rt.community_ai.answer_loose(
+                update.effective_message, raw_question, fallback=rendered)
+        except Exception as exc:
+            logger.warning("Consulta solta não concluída | error=%s", type(exc).__name__)
+            loose = None
+        if loose:
+            rendered = loose
     if selected_profile.agent_id is AgentId.EIR:
         support_triage = triage_support(question)
         if support_triage.requires_human:
@@ -3413,13 +3469,22 @@ def _control_center_view(
             accounting = "OK"
             cost_status = "NOT CONFIGURED"
             try:
-                provider_tokens = str(budget.totals()['providers'].get(XAI_PROVIDER, 0))
+                token_totals = budget.totals()
+                provider_tokens = str(token_totals['total'])
+                ledger_tokens = (f"Mistral {token_totals['providers'].get(MISTRAL_PROVIDER, 0)},"
+                                 f" xAI {token_totals['providers'].get(XAI_PROVIDER, 0)}")
                 if admission:
                     cost_status = str(admission.costs.totals()['total']) + " micro-USD estimated/reserved"
             except Exception:
-                provider_tokens = cost_status = "UNAVAILABLE"
+                provider_tokens = ledger_tokens = cost_status = "UNAVAILABLE"
                 accounting = "FAIL-CLOSED"
             community = rt.community_ai
+            ready = community.ready_providers()
+            ready_line = ", ".join({"mistral": "Mistral EU", "grok": "Grok"}[name] for name in ready) or "none"
+            mistral_status = getattr(rt, "mistral_community_status", "off")
+            mistral_line = mistral_status + (
+                f", ZDR confirmed until {rt.settings.mistral_zdr_confirmed_until}"
+                if mistral_status == "active" else "")
             spent = community.spend_today_micro_usd()
             spend_line = (
                 "UNAVAILABLE" if spent is None else
@@ -3429,22 +3494,26 @@ def _control_center_view(
             stats = community.stats
             return (
                 "AI & KNOWLEDGE\n"
-                f"Optional Grok lookup: {state}\n"
+                f"Optional AI lookup: {state} (ready: {ready_line})\n"
                 f"Scope: {community.scope}\n"
+                f"Notice: {community.notice_version or 'none'}\n"
+                f"Mistral EU ({MISTRAL_COMMUNITY_MODEL}): {mistral_line}\n"
                 f"xAI store: {rt.xai_secret_store.status()}\n"
-                f"xAI model: {XAI_MODEL}\n"
+                f"xAI model: {XAI_MODEL} ({rt.escalation_status})\n"
                 f"Tokens today UTC: {provider_tokens}/{rt.settings.ai_daily_token_budget}\n"
-                f"Runtime ledger xAI tokens (charged/reserved): {provider_tokens}\n"
+                f"Runtime ledger tokens (charged/reserved): {ledger_tokens}\n"
                 f"Runtime currency policy: {cost_status}\n"
-                f"Grok spend today UTC: {spend_line}\n"
+                f"AI spend today UTC: {spend_line}\n"
                 f"Economy mode: {'ON' if community.economy() else 'OFF'}"
-                f" (Grok per member/day: {community.quota()})\n"
+                f" (AI per member/day: {community.quota()})\n"
                 f"Answer cache: {community.cache_entries()} entries, {stats['cache_hits']} hits\n"
                 f"Since start: {stats['local']} official answers, {stats['no_answer']} without one,"
-                f" {stats['grok_calls']} Grok calls, {stats['limited']} limited\n"
+                f" {stats['mistral_calls']} Mistral calls, {stats['grok_calls']} Grok calls,"
+                f" {stats['limited']} limited\n"
                 f"Accounting: {accounting}\n"
                 "Kimi: RETIRED\n"
-                "Official base first; Grok only for hard questions, with member consent and ZDR.\n"
+                "Official base first; an AI only when the base has no ready answer, with member consent"
+                " and ZDR: Mistral (EU) for ordinary questions, Grok for hard ones.\n"
                 "Moderation is local.\n"
                 f"Knowledge chunks: {len(rt.knowledge.chunks)}",
                 _control_center_back_markup(nonce),
@@ -8516,10 +8585,7 @@ async def operational_alert_cycle(
         issues.append("delivery_safety_preflight_failed")
 
     if hasattr(rt, "community_ai"):
-        if rt.settings.ai_enabled and not rt.community_ai.available():
-            issues.append("community_xai_not_ready")
-        issues.extend(expiry_issues(rt.settings))
-        issues.extend(community_spend_issues(rt.settings, rt.community_ai))
+        issues.extend(community_health_issues(rt))
     elif rt.settings.ai_enabled:
         if not rt.ai.accounting_healthy:
             issues.append("ai_accounting_fail_closed")

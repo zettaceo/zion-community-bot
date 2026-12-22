@@ -175,6 +175,13 @@ class Settings:
     xai_user_daily_consults: int = 5
     xai_user_daily_consults_economy: int = 2
     xai_daily_target_usd: float = 0.5
+    # Mistral Small 4 on the EU regional endpoint for the same community
+    # consultation (2026-12-21, docs/PLANO-IA-DA-COMUNIDADE-20261221.md).
+    # Off unless the owner turns it on AND dates the confirmation that the
+    # Mistral account has Zero Data Retention on and training off: Mistral
+    # gives no per-request proof, so that dated statement is the gate.
+    mistral_community_enabled: bool = False
+    mistral_zdr_confirmed_until: str = ""
     # RETIRED: read only to warn that it is ignored. Kimi is never composed.
     kimi_escalation_enabled: bool = False
     kimi_approval_until: str = ""
@@ -532,10 +539,12 @@ class Settings:
             xai_pilot_user_ids=_csv("ZION_XAI_PILOT_USER_IDS"),
             xai_pilot_until=os.getenv("ZION_XAI_PILOT_UNTIL", "").strip(),
             xai_community_chat_ids=_csv("ZION_XAI_COMMUNITY_CHAT_IDS"),
-            xai_cache_hours=min(24, _int("ZION_XAI_CACHE_HOURS", 6, 0)),
+            xai_cache_hours=min(6, _int("ZION_XAI_CACHE_HOURS", 6, 0)),
             xai_user_daily_consults=_int("ZION_XAI_USER_DAILY_CONSULTS", 5, 0),
             xai_user_daily_consults_economy=_int("ZION_XAI_USER_DAILY_CONSULTS_ECONOMY", 2, 0),
             xai_daily_target_usd=_float("ZION_XAI_DAILY_TARGET_USD", 0.5, 0.01),
+            mistral_community_enabled=_bool("ZION_MISTRAL_COMMUNITY", False),
+            mistral_zdr_confirmed_until=os.getenv("ZION_MISTRAL_ZDR_CONFIRMED_UNTIL", "").strip(),
             kimi_escalation_enabled=_bool("ZION_KIMI_ESCALATION", False),
             kimi_approval_until=os.getenv("ZION_KIMI_APPROVAL_UNTIL", "").strip(),
             ai_daily_usd_cap=_float("ZION_AI_DAILY_USD_CAP", 2.0, 0.01),

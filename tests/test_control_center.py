@@ -79,14 +79,15 @@ class ControlCenterTests(unittest.TestCase):
         text = update.callback_query.edits[0][0]
         self.assertIn("Moderation is local", text)
         self.assertIn("xAI store: MISSING", text)
-        self.assertIn("Optional Grok lookup: BLOCKED", text)
-        self.assertIn("xAI model: grok-4.3", text)
+        self.assertIn("Optional AI lookup: BLOCKED (ready: none)", text)
+        self.assertIn("xAI model: grok-4.3 (off)", text)
+        self.assertIn("Mistral EU (mistral-small-2603): off", text)
         self.assertIn("Kimi: RETIRED", text)
         self.assertNotIn("Kimi store", text)
         self.assertIn("Tokens today UTC:", text)
         self.assertNotIn(str(self.runtime.settings.mistral_secret_path), text)
 
-    def test_ai_panel_shows_where_grok_runs_and_what_it_spent(self):
+    def test_ai_panel_shows_where_each_ai_runs_and_what_it_spent(self):
         main = self.update()
         asyncio.run(send_control_center(main, self.context))
         nonce = next(iter(self.runtime.control_center_sessions))
@@ -96,11 +97,13 @@ class ControlCenterTests(unittest.TestCase):
         self.assertIn("Scope: off", text)
         # No admission without an approved escalation: the spend is unknown, so
         # the panel says so and the quota already follows the economy value.
-        self.assertIn("Grok spend today UTC: UNAVAILABLE", text)
-        self.assertIn("Economy mode: ON (Grok per member/day: 2)", text)
+        self.assertIn("AI spend today UTC: UNAVAILABLE", text)
+        self.assertIn("Economy mode: ON (AI per member/day: 2)", text)
         self.assertIn("Answer cache: 0 entries, 0 hits", text)
-        self.assertIn("Since start: 0 official answers, 0 without one, 0 Grok calls, 0 limited", text)
-        self.assertIn("Official base first; Grok only for hard questions", text)
+        self.assertIn("Since start: 0 official answers, 0 without one, 0 Mistral calls, 0 Grok calls,"
+                      " 0 limited", text)
+        self.assertIn("Official base first; an AI only when the base has no ready answer", text)
+        self.assertIn("Notice: none", text)
 
     def test_provider_ledger_failure_shows_unavailable_not_zero(self):
         from zion.provider_budget import ProviderTokenBudget
