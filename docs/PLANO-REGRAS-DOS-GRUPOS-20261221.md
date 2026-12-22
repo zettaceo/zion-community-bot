@@ -1,8 +1,8 @@
 # PLANO — As regras de cada grupo, no /rules e na pergunta "quais são as regras?"
 
-**Status: 🟢 código pronto e testado (21/12/2026), no branch local `feat/regras-dos-grupos-20261221`, sem push; 🔴 no ar
-nada muda até o OK do deploy.** O que foi feito está no §7. O branch sai da `zion-v1.1-dev` `d8a29d3`, que tem a mesma
-árvore da produção `11590c7` (`2a1485ac`).
+**Status: 🟢 no ar desde 21/12/2026 11:48 UTC: produção `9e8e7d1` (PRs 102 e 103), volta atrás `11590c7`, evidência
+`zion-103-20261221`.** O que foi feito está no §7. O branch saiu da `zion-v1.1-dev` `d8a29d3`, que tinha a mesma
+árvore da produção de então, `11590c7` (`2a1485ac`).
 
 ## 1. O pedido
 
