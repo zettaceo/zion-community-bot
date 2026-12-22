@@ -1,8 +1,8 @@
 # PLANO — Base primeiro nos grupos: o que a base já sabe é respondido, sem custo
 
-**Status: 🟢 código pronto e testado (21/12/2026), no branch local `feat/base-primeiro-nos-grupos-20261221`, sem push;
-🔴 no ar nada muda até o OK do deploy.** O que foi feito está no §6. O branch sai da `zion-v1.1-dev` `9b392d4`, que tem a
-mesma árvore da produção `9e8e7d1` (`e03c2ef`).
+**Status: 🟢 código pronto e testado (21/12/2026): commit local `2879711` no branch
+`feat/base-primeiro-nos-grupos-20261221`, sem push. 🔴 No ar nada muda até o OK do deploy.** O que foi feito está no §6.
+O branch sai da `zion-v1.1-dev` `9b392d4`, que tem a mesma árvore da produção `9e8e7d1` (`e03c2ef`).
 
 ## 1. O pedido
 
@@ -97,12 +97,11 @@ O que está no `PLANO-GROK-NA-COMUNIDADE-20261220.md` e no código:
 
 ## 6. O que foi feito, e as provas
 
-Medido no código deste branch antes do commit. A evidência está na pasta `base-primeiro-nos-grupos-20261221`. Tudo
-roda sem rede e sem modelo.
+O código está no commit local `2879711`. A evidência está na pasta `base-primeiro-nos-grupos-20261221`. Tudo roda sem
+rede e sem modelo.
 
 - **Testes novos:** 18, em `tests/test_base_primeiro_nos_grupos.py`, todos OK.
-- **validate.sh:** OK no código antes do commit, com 1.320 testes. O resultado no próprio commit fica registrado no
-  commit seguinte, só de documentos.
+- **validate.sh:** OK no commit `2879711`, com 1.320 testes, rodado numa cópia limpa do commit.
 - **Quebras deliberadas:** 26 quebras, e as 26 foram pegas pelos testes. Depois de restaurar, o código ficou igual ao de
   antes.
 - **Antes e depois, pelo caminho real do grupo:** 284 perguntas nos dois grupos, 568 casos.
