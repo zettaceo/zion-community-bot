@@ -1,8 +1,8 @@
 # PLANO — A IA quando a base não souber: a Mistral (Europa) e o Grok (EUA), com o aviso 1.1
 
-**Status: 🟡 código pronto e testado (21/12/2026), em commits locais no branch `feat/ia-da-comunidade-20261221`,
-sobre o `5dfc9a1` da entrega 1 (`docs/PLANO-BASE-PRIMEIRO-NOS-GRUPOS-20261221.md`), sem push. Os resultados estão
-no §9. 🔴 Nada vai a uma IA no ar** antes de quatro coisas,
+**Status: 🟡 pronto em commits locais (21/12/2026): o código no `2084c6a` e este registro, só docs, no branch
+`feat/ia-da-comunidade-20261221`, sobre o `5dfc9a1` da entrega 1 (`docs/PLANO-BASE-PRIMEIRO-NOS-GRUPOS-20261221.md`),
+sem push. Os resultados estão no §9. 🔴 Nada vai a uma IA no ar** antes de quatro coisas,
 nesta ordem: a Política de Privacidade 1.5 publicada no site, o deploy deste código com o OK do dono, os passos do
 dono na xAI e na Mistral (§8) e o OK da configuração.
 
@@ -251,6 +251,7 @@ das respostas da base, o privado, as travas de ZDR do Grok, os tetos e a revoga�
 **Resultados (21/12/2026):**
 
 - **A suíte inteira:** 1.368 testes OK. A entrega 1 tinha 1.320.
+- **`validate.sh` no `2084c6a`,** numa cópia limpa do commit: exit 0, 1.368 testes, `ZION VALIDATION: OK`.
 - **As quebras de propósito:** 63, cada uma numa trava, em 7 arquivos do código.
   - Na primeira rodada, 55 de 60 reprovaram. As 5 que passavam ganharam testes, e na segunda rodada as 5 reprovaram:
     - a confirmação da Mistral valendo no último segundo do dia seguinte;
