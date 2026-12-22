@@ -390,3 +390,138 @@ class XaiCompletionProvider:
         except (httpx.HTTPError, UnicodeError, ValueError, KeyError, TypeError, IndexError,
                 AttributeError):
             raise ProviderError('invalid_or_unavailable_response') from None
+
+
+class MistralEuCompletionProvider:
+    """Mistral on the EU regional endpoint, for the community consultation only.
+
+    docs.mistral.ai/inference/regional-inference (read 2026-12-21): the global
+    api.mistral.ai makes no commitment about where inference runs, while
+    api.eu.mistral.ai runs in data centres in EU and EFTA countries. Only the
+    EU endpoint is ever called here, with one reviewed model, text only: no
+    tools, no retry, no streaming, a bounded request and response.
+
+    Mistral offers no per-request proof of Zero Data Retention (no header, no
+    status call): ZDR is an account setting. The owner's dated confirmation of
+    that setting and of training off is the gate (`enabled`, normally
+    escalation.mistral_community_status() == 'active'), checked right before
+    the request together with the member's consent (`authorized`).
+    """
+    CHAT_URL = 'https://api.eu.mistral.ai/v1/chat/completions'
+    MODELS = frozenset({'mistral-small-2603'})
+    # Names the API may report for the same model (docs.mistral.ai/models/
+    # mistral-small-4-0-26-03); never a "-latest" alias, which can move.
+    SERVED = {'mistral-small-2603': frozenset({'mistral-small-2603', 'mistral-small-4-0-26-03'})}
+    RESPONSE_LIMIT = 1024 * 1024
+
+    def __init__(self, store: SecretStore, *, model: str,
+                 enabled: Callable[[], bool],
+                 transport: httpx.AsyncBaseTransport | None = None):
+        if model not in self.MODELS:
+            raise ValueError('unreviewed Mistral model')
+        self.store = store
+        self.model = model
+        self._enabled = enabled
+        self._transport = transport
+
+    @property
+    def configured(self) -> bool:
+        return self.store.status() == SecretStore.PRIVATE
+
+    def ready(self) -> bool:
+        try:
+            return bool(self._enabled()) and self.configured
+        except Exception:
+            return False
+
+    def _client(self) -> httpx.AsyncClient:
+        return httpx.AsyncClient(timeout=httpx.Timeout(30.0), follow_redirects=False,
+                                 trust_env=False, transport=self._transport)
+
+    _status = staticmethod(KimiCompletionProvider._status)
+
+    @staticmethod
+    def _text(content) -> str:
+        if isinstance(content, str):
+            return content
+        if not isinstance(content, list):
+            raise ProviderError('invalid_content')
+        parts = []
+        for part in content:
+            if not isinstance(part, dict) or part.get('type') != 'text' or not isinstance(part.get('text'), str):
+                raise ProviderError('invalid_output_part')
+            parts.append(part['text'])
+        return ''.join(parts)
+
+    async def complete(self, messages: list[dict[str, str]], *, max_tokens: int,
+                       authorized: Callable[[], bool] | None = None,
+                       notice_version: str = '') -> Completion:
+        if authorized is None or not notice_version or not authorized():
+            raise ProviderError('zdr_or_consent_blocked')
+        if not self.ready():
+            raise ProviderError('zdr_unconfirmed')
+        if type(max_tokens) is not int or not 1 <= max_tokens <= 4096:
+            raise ValueError('invalid completion limit')
+        if not 1 <= len(messages) <= 16 or any(
+            set(m) != {'role', 'content'} or m['role'] not in {'system', 'user', 'assistant'}
+            or not isinstance(m['content'], str) for m in messages
+        ):
+            raise ValueError('invalid completion messages')
+        if sum(len(m['content'].encode('utf-8')) for m in messages) > 48000:
+            raise ValueError('completion input exceeds bound')
+        # The caller reserves the serialized bytes + 256 + max_tokens; usage
+        # above that bound is refused (see XaiCompletionProvider.complete).
+        input_bound = len(json.dumps(messages, ensure_ascii=False).encode('utf-8')) + 256
+        try:
+            credential = self.store.read()
+            if not credential:
+                raise ProviderError('credential_missing')
+        except SecretStoreError:
+            raise ProviderError('credential_unsafe') from None
+        payload = {'model': self.model, 'messages': messages, 'max_tokens': max_tokens,
+                   'temperature': 0.1, 'stream': False}
+        headers = {'Authorization': 'Bearer ' + credential}
+        started = time.monotonic()
+        try:
+            async with self._client() as client:
+                # Consent or the confirmation may have ended while connecting.
+                if not authorized() or not self.ready():
+                    raise ProviderError('zdr_or_consent_blocked')
+                async with client.stream('POST', self.CHAT_URL, json=payload,
+                                         headers=headers) as response:
+                    self._status(response.status_code)
+                    body = bytearray()
+                    async for part in response.aiter_bytes():
+                        body.extend(part)
+                        if len(body) > self.RESPONSE_LIMIT:
+                            raise ProviderError('response_too_large')
+            data = json.loads(body)
+            choices = data['choices']
+            if not isinstance(choices, list) or len(choices) != 1 or choices[0].get('finish_reason') != 'stop':
+                raise ProviderError('incomplete_response')
+            message = choices[0]['message']
+            if message.get('tool_calls') or message.get('function_call'):
+                raise ProviderError('tool_call_rejected')
+            text = self._text(message.get('content'))
+            usage = data['usage']
+            prompt, completion = usage['prompt_tokens'], usage['completion_tokens']
+            if any(type(n) is not int or n < 0 for n in (prompt, completion)):
+                raise ProviderError('invalid_usage')
+            if prompt > input_bound or completion > max_tokens:
+                raise ProviderError('usage_exceeds_reservation')
+            if not text.strip() or len(text) > 32000:
+                raise ProviderError('invalid_content')
+            if data.get('model') not in self.SERVED[self.model]:
+                raise ProviderError('model_mismatch')
+            request_id = data.get('id')
+            if not isinstance(request_id, str) or not re.fullmatch(r'[a-zA-Z0-9_.-]{1,128}', request_id):
+                request_id = '-'
+            logging.getLogger('zion.mistral_eu').info(
+                'request_id=%s model=%s input_tokens=%s output_tokens=%s notice=%s zdr=account_confirmed',
+                request_id, self.model, prompt, completion, notice_version,
+            )
+            return Completion(text, self.model, prompt, completion,
+                              int((time.monotonic() - started) * 1000))
+        except (httpx.HTTPError, UnicodeError, ValueError, KeyError, TypeError, IndexError,
+                AttributeError):
+            raise ProviderError('invalid_or_unavailable_response') from None

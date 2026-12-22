@@ -47,9 +47,13 @@ PRICES = {
     # (0.15 USD/M input and output, GA, no deprecation notice; unchanged since
     # 2026-11-01).
     'ministral-8b-2512': PriceSnapshot('ministral-8b-2512', 150000, 150000, date(2026, 12, 7)),
-    # Official docs.mistral.ai/models/mistral-small-4-0-26-03 (GA), verified
-    # 2026-11-01: 0.15 USD/M input, 0.60 USD/M output.
-    'mistral-small-2603': PriceSnapshot('mistral-small-2603', 150000, 600000, date(2026, 11, 1)),
+    # Official docs.mistral.ai/models/mistral-small-4-0-26-03 (GA, no
+    # deprecation date) and docs.mistral.ai/inference/pricing, reverified
+    # 2026-12-21: 0.15 USD/M input, 0.60 USD/M output. Stored at the EU
+    # regional rate (docs.mistral.ai/inference/regional-inference: 1.1x list),
+    # 0.165 and 0.66, because the community consultation calls only
+    # api.eu.mistral.ai; elsewhere it overstates the cost by 10%, never under.
+    'mistral-small-2603': PriceSnapshot('mistral-small-2603', 165000, 660000, date(2026, 12, 21)),
     # Official docs.mistral.ai/models/mistral-large-3-25-12, verified 2026-10-19.
     # Marked Deprecated on 2026-11-01 ("Use Mistral Large 4"); do not adopt.
     'mistral-large-2512': PriceSnapshot('mistral-large-2512', 500000, 1500000, date(2026, 10, 19)),

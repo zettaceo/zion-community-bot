@@ -361,6 +361,31 @@ def asks_about_token(question: str) -> bool:
     return not product and bool(_TOKEN_SALE.search(folded))
 
 
+# Stricter than asks_about_token(), for what may go to an AI only (the
+# community consultation, 2026-12-21): "the token" in any context, unless a
+# known symbol follows, and the name ZETTA alone (not Zetta World).
+_THE_TOKEN_ANY = re.compile(
+    r'\b(?:o|do|no|ao|esse|este|desse|deste|nesse|neste|seu|teu|nosso|the|el|del|al|ese)\s+token\b'
+    r'(?!\s+' + _KNOWN_SYMBOL + r'\b)|\$zetta\b|\bzetta\b(?!\s*(?:world|word))'
+)
+_ZSWAP_NAME = re.compile(r'\bz ?-?swap\b')
+
+
+def refers_to_the_token(question: str) -> bool:
+    """A mention of the project's token in any context: never for an AI."""
+    return asks_about_token(question) or bool(_THE_TOKEN_ANY.search(fold(question)))
+
+
+def about_another_platform(question: str) -> bool:
+    """Another exchange, DEX, wallet, bank or payment app is named and Z-SWAP is not.
+
+    "como faço swap na phantom?" is about Phantom; "a z-swap aceita phantom?"
+    is about Z-SWAP. Only the second may go to an AI.
+    """
+    folded = fold(question)
+    return bool(re.search(r'\b(?:' + _OTHER_PLATFORMS + r')\b', folded)) and not _ZSWAP_NAME.search(folded)
+
+
 def token_scope_reply(language: str) -> str:
     return TOKEN_SCOPE_REPLY.get(language, TOKEN_SCOPE_REPLY['pt'])
 
